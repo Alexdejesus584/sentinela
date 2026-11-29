@@ -90,6 +90,7 @@ def _print_help() -> None:
     print(
         """
 Comandos Principais:
+  sentinela painel [PASTA_ALVO] [OPÇÕES]   (Abre a Interface Gráfica Cyber Defense HUD ao vivo no navegador)
   sentinela auditar [PASTA_ALVO] [OPÇÕES]  (Roda Pipeline Completo: Motor SAST + Todas as Ferramentas Pluggadas)
   sentinela scan [PASTA_ALVO] [OPÇÕES]     (Roda o Motor SAST com Regras do Sentinela + todas as flags padrão)
   sentinela <PASTA_ALVO>                   (Atalho direto para scan)
@@ -416,6 +417,39 @@ def _cmd_testar() -> int:
     return 1
 
 
+def _cmd_painel(args: list[str]) -> int:
+    from sentinela.painel import iniciar_painel
+
+    port = 8787
+    abrir_nav = True
+    auto_start = True
+    target: str | None = None
+
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in {"-p", "--port", "--porta"} and i + 1 < len(args):
+            port = int(args[i + 1])
+            i += 1
+        elif arg in {"--no-open", "--sem-abrir"}:
+            abrir_nav = False
+        elif arg == "--sem-auto":
+            auto_start = False
+        elif not arg.startswith("-") and target is None:
+            target = arg
+        i += 1
+
+    target_path = Path(target or ".").resolve()
+    return iniciar_painel(
+        default_target=target_path,
+        port=port,
+        abrir_navegador=abrir_nav,
+        auto_start=auto_start,
+        custom_rule_files=_collect_custom_rule_files(),
+        core_runner=_find_core_runner(),
+    )
+
+
 def main() -> None:
     _configure_utf8_environment()
     argv = sys.argv[1:]
@@ -427,6 +461,8 @@ def main() -> None:
     cmd = argv[0]
     if cmd in {"-v", "--version", "version", "versao"}:
         sys.exit(_cmd_version())
+    if cmd in {"painel", "hud", "gui", "dashboard"}:
+        sys.exit(_cmd_painel(argv[1:]))
     if cmd in {"ferramentas", "tools", "modulos"}:
         sys.exit(_cmd_ferramentas())
     if cmd in {"modulo", "ferramenta", "tool"}:

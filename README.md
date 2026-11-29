@@ -38,6 +38,14 @@ cd sentinela
 
 ## 🔍 Como usar o Motor `sentinela`
 
+### 0. Interface Gráfica Ao Vivo — Cyber Defense HUD (`sentinela painel`)
+Abre o painel visual **Sentinela AI Cyber Defense HUD** no navegador (`http://127.0.0.1:8787`) com telemetria SSE em tempo real das 5 etapas (Sintaxe/DOM, WebCrypto, E2E Isolado, SAST e Módulos Git/Headers), gráficos ao vivo e Checklist das 19 Classes:
+```bash
+sentinela painel <caminho-da-pasta>
+# ou apenas:
+sentinela painel
+```
+
 ### 1. Pipeline Completo de Auditoria (`sentinela auditar`)
 Executa em sequência o **Motor SAST Sentinela** + **todas as ferramentas plugadas** (`exposicao-git`, `headers-web` e qualquer nova ferramenta adicionada):
 ```bash
