@@ -15,7 +15,7 @@ uv tool install git+https://github.com/Alexdejesus584/sentinela.git
 ```
 *(Ou via `pipx`: `pipx install git+https://github.com/Alexdejesus584/sentinela.git`)*
 
-Isso instala o executável global **`sentinela`** (`sentinela.exe` no Windows / `sentinela` no Linux e macOS) pronto para uso de qualquer pasta.
+Isso instala o lançador CLI **`sentinela`** via ambiente Python oficial (`python -m sentinela`), **sem gerar executáveis `.exe` standalone empacotados** (PyInstaller/Nuitka) que o Windows Defender / SmartScreen bloqueiam sem certificado EV.
 
 ### Opção 2: Clonar o repositório e rodar o instalador
 
@@ -38,12 +38,15 @@ cd sentinela
 
 ## 🔍 Como usar o Motor `sentinela`
 
-### 0. Interface Gráfica Ao Vivo — Cyber Defense HUD (`sentinela painel`)
-Abre o painel visual **Sentinela AI Cyber Defense HUD** no navegador (`http://127.0.0.1:8787`) com telemetria SSE em tempo real das 5 etapas (Sintaxe/DOM, WebCrypto, E2E Isolado, SAST e Módulos Git/Headers), gráficos ao vivo e Checklist das 19 Classes:
+### 0. Interface Gráfica Ao Vivo + Servidor MCP (`sentinela painel`)
+Abre o painel visual **Sentinela AI Cyber Defense HUD** localmente (`http://127.0.0.1:8787`, ou em outra porta livre com `--porta <PORTA>`):
+- **Escopo estrito (Zero Vasculhamento):** analisa **exclusivamente** a pasta que o usuário informou (nunca vasculha diretórios vizinhos do computador).
+- **Execução em tempo real:** barra superior ao vivo + SSE mostrando cada etapa adaptada às tecnologias reais da pasta (Node, PHP, Python, Go, HTML) e alerta explícito se a pasta estiver vazia (`0 arquivos`).
+- **Relatório Final Completo para o Cliente (`Relatório`):** Nota de Segurança (`A+` a `F`), tabela `arquivo:linha`, exportação em PDF/Impressão, Markdown (`.md`), JSON e Resumo Executivo opcional com IA.
+- **Chave API (`snt_...`) + MCP integrado:** suporte a chaves API travadas na pasta escolhida (`pasta_permitida`), chaves de IA (OpenRouter/Gemini/OpenAI) e endpoint MCP JSON-RPC em `http://127.0.0.1:8787/mcp` (além de `sentinela mcp` via `stdio`).
+
 ```bash
-sentinela painel <caminho-da-pasta>
-# ou apenas:
-sentinela painel
+sentinela painel "<caminho-exato-da-pasta>" --porta 8787
 ```
 
 ### 1. Pipeline Completo de Auditoria (`sentinela auditar`)
