@@ -27,14 +27,20 @@ uv tool install git+https://github.com/Alexdejesus584/sentinela.git
 
 ---
 
-## Passo 1: Executar o Pipeline do Motor `sentinela`
+## Passo 1: Executar o Pipeline do Motor `sentinela` (CLI ou MCP sincronizado ao HUD)
 
+Se o painel HUD (`http://127.0.0.1:8787`) estiver ativo, chame `POST http://127.0.0.1:8787/mcp` (`auditar_pasta` + `publicar_relatorio_agente` com `Authorization: Bearer <chave em ~/.sentinela/local_admin_key.txt>`) para que o usuário acompanhe a execução ao vivo na tela e receba o Relatório Final no painel!
+
+Ou pelo terminal:
 ```bash
-# Pipeline Completo (Motor SAST + Módulos exposicao-git e headers-web + futuros módulos)
-sentinela auditar "<pasta-do-projeto>" --completo
+# Painel Gráfico + Gerenciador de Pastas + Servidor MCP HTTP:
+sentinela painel "<pasta-do-projeto>"
 
-# Scan SAST direto (aceita todas as flags: --config=..., --severity, --json, -o, --apenas-custom)
-sentinela scan "<pasta-do-projeto>"
+# Servidor MCP via STDIO:
+sentinela mcp
+
+# Pipeline Completo via CLI:
+sentinela auditar "<pasta-do-projeto>" --completo
 ```
 
 Comandos de inspeção e expansão:
