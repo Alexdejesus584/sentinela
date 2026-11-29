@@ -37,8 +37,12 @@ rules:
     message: >-
       Checagem de Path Traversal usando apenas filePath.startsWith(PUBLIC_DIR) sem exigir path.sep no final
       nem bloquear arquivos ocultos (ex.: .htaccess, .env). Use path.resolve() e verifique prefixo com path.sep.
-    pattern: |
-      if (!$FILEPATH.startsWith($BASEDIR)) { ... }
+    patterns:
+      - pattern: |
+          if (!$FILEPATH.startsWith($BASEDIR)) { ... }
+      - metavariable-regex:
+          metavariable: $BASEDIR
+          regex: ^(?!.*(?i:prefix|sep|slash)).+$
 
   # === JS Frontend: Injeção de HTML via innerHTML ===
   - id: sentinela-dom-xss-innerhtml
