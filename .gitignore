@@ -1,6 +1,12 @@
-.env
-.DS_Store
-Thumbs.db
-*.log
-tmp/
-temp/
+# Ignorar resultados de scan e artefatos locais de build/ambiente
+resultado*.json
+relatorio*.json
+*.sarif
+.semgrep_logs/
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.pyc

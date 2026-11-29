@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ -x "$SCRIPT_DIR/.venv/bin/sentinela" ]]; then
+    exec "$SCRIPT_DIR/.venv/bin/sentinela" "$@"
+elif [[ -x "$HOME/.local/bin/sentinela" ]]; then
+    exec "$HOME/.local/bin/sentinela" "$@"
+else
+    echo "[SENTINELA] Ferramenta ainda não instalada nesta máquina." >&2
+    echo "Rode primeiro: ./instalar.sh" >&2
+    exit 1
+fi

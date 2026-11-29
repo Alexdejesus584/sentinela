@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sentinela"
+version = "1.0.0"
+description = "Motor Sentinela SAST — Scanner estático defensivo com regras customizadas de auditoria e Bug Bounty"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Alex de Jesus", email = "alexdejesussantos30@gmail.com" }
+]
+dependencies = [
+    "semgrep>=1.187.0",
+]
+
+[project.scripts]
+sentinela = "sentinela.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sentinela"]

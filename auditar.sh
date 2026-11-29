@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Roda o Semgrep com foco em segurança numa pasta.
-# Uso: ./auditar.sh <pasta>   (sem argumento, usa a pasta atual)
+# Atalho legado compatível — agora chama o CLI oficial 'sentinela'.
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ALVO="${1:-.}"
-exec ~/.local/bin/semgrep scan --config=auto "$ALVO"
+exec "$SCRIPT_DIR/sentinela" scan "$ALVO"

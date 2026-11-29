@@ -1,13 +1,9 @@
-# Regras custom do Alex — fazem o Semgrep procurar os PADRÕES que a gente caça.
-# Semgrep é open source e aceita isto. Uso:
-#   semgrep scan --config=~/ferramentas-claude/seguranca/regras-custom.yaml <pasta>
-#   (ou somando com a comunidade: --config=auto --config=~/ferramentas-claude/seguranca/regras-custom.yaml)
-# Prioridade 2025: controle de acesso/IDOR e lógica de negócio é onde paga. Ver
-# checklist-vulnerabilidades-completo.md.
+# Regras custom do Alex — fazem o Sentinela procurar os PADRÕES que a gente caça.
+# Prioridade: controle de acesso/IDOR, tomada de conta e lógica de negócio.
 
 rules:
   # === MÉTODO C1: promover conta a verificada sem limpar credencial pré-plantada ===
-  - id: c1-emailverified-sem-limpeza
+  - id: sentinela-c1-emailverified-sem-limpeza
     languages: [typescript, javascript]
     severity: INFO
     message: >-
@@ -17,7 +13,7 @@ rules:
     pattern: "emailVerified: true"
 
   # === Rails: open redirect com params ===
-  - id: rails-open-redirect-params
+  - id: sentinela-rails-open-redirect-params
     languages: [ruby]
     severity: WARNING
     message: >-
@@ -25,7 +21,7 @@ rules:
     pattern: redirect_to(params[...], ...)
 
   # === Rails: SQL com interpolação de variável (SQLi) ===
-  - id: rails-sql-interpolado
+  - id: sentinela-rails-sql-interpolado
     languages: [ruby]
     severity: ERROR
     message: >-
@@ -36,7 +32,7 @@ rules:
       - pattern: $M.find_by_sql("...#{$X}...")
 
   # === Rails: mass assignment de campo sensível ===
-  - id: rails-mass-assignment-sensivel
+  - id: sentinela-rails-mass-assignment-sensivel
     languages: [ruby]
     severity: WARNING
     message: >-
@@ -47,7 +43,7 @@ rules:
       - pattern: $P.permit(..., :is_admin, ...)
 
   # === PHP/WordPress: rota REST pública que mexe em dado (controle de acesso) ===
-  - id: wp-permission-callback-return-true
+  - id: sentinela-wp-permission-callback-return-true
     languages: [php]
     severity: WARNING
     message: >-

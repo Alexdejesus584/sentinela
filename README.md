@@ -1,67 +1,86 @@
-# Ferramentas de Segurança do Claude
+# 🛡️ Sentinela — Plataforma Modular de Auditoria e Segurança de Código
 
-## Semgrep (SAST — análise estática de código)
+**Sentinela (`sentinela`)** é uma plataforma CLI extensível de auditoria defensiva de código-fonte (SAST + Módulos de Segurança + Skills para Agentes de IA), pré-carregada com as **regras customizadas do Alex de Jesus** e projetada com arquitetura aberta (*plug-and-play*) para receber novas ferramentas, novas regras e novas habilidades continuamente.
 
-**O que é:** um "super-grep que entende a linguagem". Lê o código-fonte e aponta
-possíveis falhas (SQL injection, command injection, XSS, segredo embutido, SSRF, etc.)
-em várias linguagens (PHP, JS/TS, Python, Go, Java, Ruby...). Roda **local**, no código
-que você já tem. **Não ataca nada: só lê.** É ferramenta defensiva, serve tanto pra
-auditar código aberto de bug bounty quanto pra revisar os seus próprios projetos em
-desenvolvimento local.
+Roda **100% local**, analisando projetos em PHP, JavaScript/TypeScript, Node.js, Python, Go, Ruby, Java, HTML e configurações web, sem atacar servidores externos.
 
-**Como foi instalado:** via `pipx` (29/11/2026), versão 1.187.0. O comando `semgrep`
-está **global** (funciona em qualquer pasta). Se um dia sumir do PATH, ele está em
-`~/.local/bin/semgrep`.
+---
 
-### Como usar nos seus projetos
+## 🚀 Instalação Rápida (Qualquer Computador ou Agente de IA)
 
-Entre na pasta do projeto e rode:
+### Opção 1: Instalar direto do GitHub em 1 comando (Windows, Linux ou macOS)
 
 ```bash
-semgrep scan --config=auto .
+uv tool install git+https://github.com/Alexdejesus584/sentinela.git
+```
+*(Ou via `pipx`: `pipx install git+https://github.com/Alexdejesus584/sentinela.git`)*
+
+Isso instala o executável global **`sentinela`** (`sentinela.exe` no Windows / `sentinela` no Linux e macOS) pronto para uso de qualquer pasta.
+
+### Opção 2: Clonar o repositório e rodar o instalador
+
+```bash
+git clone https://github.com/Alexdejesus584/sentinela.git
+cd sentinela
 ```
 
-O `--config=auto` escolhe as regras certas pra cada linguagem que encontrar. Outras
-opções úteis:
+- **Windows (PowerShell):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\instalar.ps1
+  ```
+- **Linux / macOS / WSL:**
+  ```bash
+  chmod +x instalar.sh sentinela auditar.sh
+  ./instalar.sh
+  ```
 
+---
+
+## 🔍 Como usar o Motor `sentinela`
+
+### 1. Pipeline Completo de Auditoria (`sentinela auditar`)
+Executa em sequência o **Motor SAST Sentinela** + **todas as ferramentas plugadas** (`exposicao-git`, `headers-web` e qualquer nova ferramenta adicionada):
 ```bash
-semgrep scan --config=p/security-audit .     # foco em segurança
-semgrep scan --config=p/secrets .            # procura segredo/credencial embutida
-semgrep scan --config=p/owasp-top-ten .      # OWASP Top 10
-semgrep scan --config=p/php .                # só PHP (troque por p/javascript, p/python, p/golang...)
+sentinela auditar <caminho-da-pasta>
+sentinela auditar <caminho-da-pasta> --completo
 ```
 
-Salvar/filtrar resultado:
-
+### 2. Scanner SAST (`sentinela scan` — aceita todas as flags e configurações padrão)
 ```bash
-semgrep scan --config=auto --json -o resultado.json .   # salva em JSON
-semgrep scan --config=auto --severity ERROR .           # só os mais graves
+sentinela scan <caminho-da-pasta>
+sentinela scan --config=auto --config=p/security-audit --config=p/secrets <pasta>
+sentinela scan <pasta> --completo
+sentinela scan <pasta> --apenas-custom
+sentinela scan <pasta> --severity ERROR --json -o relatorio.json
+```
+*(As regras próprias do Sentinela em `src/sentinela/rules/` rodam junto automaticamente em todos os scans!)*
+
+### 3. Comandos de Gestão e Inspeção
+```bash
+sentinela ferramentas                 # Lista todas as ferramentas/módulos plugados no motor
+sentinela modulo exposicao-git .      # Executa um módulo específico isoladamente
+sentinela regras                      # Lista todas as regras customizadas ativas
+sentinela validar                     # Valida a sintaxe YAML das suas regras
+sentinela skills                      # Lista as skills de IA embarcadas no repositório
+sentinela checklist                   # Exibe o checklist reverso das 19 classes
+sentinela testar                      # Autoteste na pasta projeto-teste-sentinela/
+sentinela --version                   # Versão e status dos módulos ativos
 ```
 
-Atalho pronto nesta pasta:
+---
 
+## 🧩 Arquitetura Aberta: Como expandir o Sentinela
+
+O projeto foi desenhado em **3 camadas abertas** para evolução contínua:
+
+1. **Novas Regras SAST (`src/sentinela/rules/*.yaml`):**
+   Basta editar `regras-custom.yaml` ou jogar um novo arquivo `.yaml` dentro de `src/sentinela/rules/`. O motor `sentinela` descobre e carrega automaticamente no próximo scan!
+2. **Novas Ferramentas / Módulos (`src/sentinela/tools/*.py`):**
+   Basta criar um arquivo Python em `src/sentinela/tools/` com o dicionário `TOOL_META` e a função `executar(alvo, opcoes)`. Ele entra automaticamente no `sentinela ferramentas` e no pipeline `sentinela auditar`!
+3. **Novas Skills de Agentes (`skills/<nome-da-skill>/SKILL.md`):**
+   Adicione novas pastas de habilidades em `skills/` para ensinar fluxos especializados aos agentes de IA.
+
+Para atualizar qualquer máquina após subir novidades no GitHub:
 ```bash
-~/ferramentas-claude/seguranca/auditar.sh <pasta-do-projeto>
-```
-
-**Importante:** o Semgrep é **barulhento** (dá falso positivo). Ele aponta o CANDIDATO;
-confirmar se é bug de verdade é leitura humana (ou do Claude, lendo a cadeia). Ele
-**acelera** a auditoria, não substitui.
-
-### Teste da ferramenta
-
-A pasta `projeto-teste-semgrep/` tem código vulnerável de propósito (PHP, JS, Python).
-Pra confirmar que o Semgrep está funcionando:
-
-```bash
-semgrep scan --config=auto ~/ferramentas-claude/seguranca/projeto-teste-semgrep
-```
-
-Esperado: ele acha SQL injection, command injection, code injection (`eval`) e
-`subprocess shell=True`. **Testado e funcionando em 29/11/2026.**
-
-### Atualizar
-
-```bash
-pipx upgrade semgrep
+uv tool upgrade sentinela
 ```

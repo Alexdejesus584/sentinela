@@ -1,0 +1,113 @@
+# Regras Sentinela Web & AppSec (JS/TS, Node.js, PHP, Python)
+# Cobrem falhas reais de autenticação, timing attack, DOM XSS, path traversal, DoS de body e armazenamento inseguro.
+
+rules:
+  # === Node/JS: Comparação de hash/token sem tempo constante (CWE-208) ===
+  - id: sentinela-js-comparacao-hash-nao-constant-time
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Comparação direta (=== ou !==) envolvendo hash/token de autenticação. Em servidores Node.js,
+      prefira crypto.timingSafeEqual() com buffers do mesmo tamanho para evitar Timing Side-Channel (CWE-208).
+    pattern-either:
+      - pattern: $HASH !== $VAULT.hash
+      - pattern: $HASH === $VAULT.hash
+      - pattern: $AUTH !== $STORED_HASH
+      - pattern: $AUTH === $STORED_HASH
+
+  # === Node.js: Leitura de body HTTP sem limite de bytes (CWE-400 DoS) ===
+  - id: sentinela-node-http-body-sem-limite
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Acumulação de chunks do body HTTP (req.on('data')) sem verificar tamanho máximo de payload.
+      Um atacante pode enviar megabytes/gigabytes e causar exaustão de memória (DoS - CWE-400) ou lotar disco.
+    pattern: |
+      $REQ.on('data', $CHUNK => $BODY += $CHUNK)
+
+  # === Node.js: Proteção de Path Traversal fraca com startsWith sem separador ===
+  - id: sentinela-node-path-traversal-startswith
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Checagem de Path Traversal usando apenas filePath.startsWith(PUBLIC_DIR) sem exigir path.sep no final
+      nem bloquear arquivos ocultos (ex.: .htaccess, .env). Use path.resolve() e verifique prefixo com path.sep.
+    pattern: |
+      if (!$FILEPATH.startsWith($BASEDIR)) { ... }
+
+  # === JS Frontend: Injeção de HTML via innerHTML ===
+  - id: sentinela-dom-xss-innerhtml
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Atribuição direta a .innerHTML. Confirme que TODOS os valores interpolados passam por escape de HTML,
+      que URLs em href= validam protocolo (bloqueando javascript:), e que não há interpolação dentro de onclick="..."
+      usando apenas escapeJs (aspas duplas quebram o atributo HTML e geram DOM XSS).
+    pattern: $EL.innerHTML = $HTML
+
+  # === JS Frontend: Persistência de hash de autenticação ou segredo no localStorage ===
+  - id: sentinela-js-localstorage-segredo
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Armazenamento de hash de autenticação, token ou chave em localStorage. Qualquer XSS na mesma origem
+      lê o localStorage permanentemente. Evite persistir authHash/tokens sensíveis no localStorage.
+    pattern-either:
+      - pattern: localStorage.setItem("vault_auth", $VAL)
+      - pattern: localStorage.setItem('vault_auth', $VAL)
+      - pattern: localStorage.setItem("token", $VAL)
+      - pattern: localStorage.setItem('token', $VAL)
+      - pattern: localStorage.setItem("auth_token", $VAL)
+      - pattern: localStorage.setItem('auth_token', $VAL)
+
+  # === PHP: Leitura/gravação de controle de rate-limit em arquivo sem lock de leitura ===
+  - id: sentinela-php-file-get-contents-rate-limit-race
+    languages: [php]
+    severity: INFO
+    message: >-
+      Leitura de arquivo JSON com file_get_contents antes de atualizar contadores. Em requisições concorrentes
+      (Race Condition / TOCTOU), processos paralelos sobrescrevem o contador de tentativas se não houver flock() exclusivo
+      do início ao fim da transação.
+    pattern: json_decode(file_get_contents($FILE), true)
+
+  # === PHP: SQL Injection em query direta ===
+  - id: sentinela-php-sqli-variavel
+    languages: [php]
+    severity: ERROR
+    message: >-
+      Query SQL concatenada/interpolada com variável em PHP. Use Prepared Statements (PDO::prepare / bindValue).
+    pattern-either:
+      - pattern: $DB->query("...$VAR...")
+      - pattern: mysqli_query($CONN, "...$VAR...")
+
+  # === PHP: Command Injection ===
+  - id: sentinela-php-command-injection
+    languages: [php]
+    severity: ERROR
+    message: >-
+      Execução de comando de sistema em PHP com variável. Risco crítico de RCE (Command Injection).
+    pattern-either:
+      - pattern: shell_exec($CMD)
+      - pattern: system($CMD)
+      - pattern: passthru($CMD)
+      - pattern: exec($CMD, ...)
+
+  # === JS/Python: Uso de eval() ===
+  - id: sentinela-code-injection-eval
+    languages: [javascript, typescript, python]
+    severity: ERROR
+    message: >-
+      Uso de eval() detectado — risco de Code Injection / XSS. Substitua por parser seguro (ex.: JSON.parse).
+    pattern: eval(...)
+
+  # === Python: subprocess com shell=True ===
+  - id: sentinela-python-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >-
+      subprocess chamado com shell=True — risco de Command Injection se houver input externo. Passe lista de argumentos com shell=False.
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: subprocess.check_output(..., shell=True, ...)
