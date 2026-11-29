@@ -1,0 +1,56 @@
+# Regras custom do Alex — fazem o Semgrep procurar os PADRÕES que a gente caça.
+# Semgrep é open source e aceita isto. Uso:
+#   semgrep scan --config=~/ferramentas-claude/seguranca/regras-custom.yaml <pasta>
+#   (ou somando com a comunidade: --config=auto --config=~/ferramentas-claude/seguranca/regras-custom.yaml)
+# Prioridade 2025: controle de acesso/IDOR e lógica de negócio é onde paga. Ver
+# checklist-vulnerabilidades-completo.md.
+
+rules:
+  # === MÉTODO C1: promover conta a verificada sem limpar credencial pré-plantada ===
+  - id: c1-emailverified-sem-limpeza
+    languages: [typescript, javascript]
+    severity: INFO
+    message: >-
+      Marca emailVerified: true. Confirme que ESTE caminho limpa as credenciais pré-plantadas
+      (revokeUnprovenAccountAccess / cleanup). Rota-irmã que promove sem limpar = pré-tomada de conta
+      (método do C1). Liste todos e compare.
+    pattern: "emailVerified: true"
+
+  # === Rails: open redirect com params ===
+  - id: rails-open-redirect-params
+    languages: [ruby]
+    severity: WARNING
+    message: >-
+      redirect_to com valor de params. Confirme allowlist / allow_other_host:false (open redirect, OWASP #1 2025).
+    pattern: redirect_to(params[...], ...)
+
+  # === Rails: SQL com interpolação de variável (SQLi) ===
+  - id: rails-sql-interpolado
+    languages: [ruby]
+    severity: ERROR
+    message: >-
+      SQL com interpolação de variável — risco de SQL injection. Use bind params (?) ou sanitize.
+    pattern-either:
+      - pattern: $M.where("...#{$X}...")
+      - pattern: $M.exec_sql("...#{$X}...")
+      - pattern: $M.find_by_sql("...#{$X}...")
+
+  # === Rails: mass assignment de campo sensível ===
+  - id: rails-mass-assignment-sensivel
+    languages: [ruby]
+    severity: WARNING
+    message: >-
+      params.permit com campo sensível (admin/role/verified). Confirme que um usuário comum não escala.
+    pattern-either:
+      - pattern: $P.permit(..., :admin, ...)
+      - pattern: $P.permit(..., :role, ...)
+      - pattern: $P.permit(..., :is_admin, ...)
+
+  # === PHP/WordPress: rota REST pública que mexe em dado (controle de acesso) ===
+  - id: wp-permission-callback-return-true
+    languages: [php]
+    severity: WARNING
+    message: >-
+      register_rest_route com permission_callback __return_true = rota PÚBLICA. Confirme que ela não
+      retorna/altera dado privado (IDOR/controle de acesso, OWASP #1 2025).
+    pattern: register_rest_route(..., array(..., 'permission_callback' => '__return_true', ...))
