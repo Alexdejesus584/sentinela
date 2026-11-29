@@ -9,11 +9,16 @@ rules:
     message: >-
       Comparação direta (=== ou !==) envolvendo hash/token de autenticação. Em servidores Node.js,
       prefira crypto.timingSafeEqual() com buffers do mesmo tamanho para evitar Timing Side-Channel (CWE-208).
-    pattern-either:
-      - pattern: $HASH !== $VAULT.hash
-      - pattern: $HASH === $VAULT.hash
-      - pattern: $AUTH !== $STORED_HASH
-      - pattern: $AUTH === $STORED_HASH
+    patterns:
+      - pattern-either:
+          - pattern: $HASH !== $STORED
+          - pattern: $HASH === $STORED
+      - metavariable-regex:
+          metavariable: $HASH
+          regex: (?i).*(hash|hmac|signature|digest|authcheck).*
+      - metavariable-regex:
+          metavariable: $STORED
+          regex: (?i).*(hash|hmac|signature|digest|localauth).*
 
   # === Node.js: Leitura de body HTTP sem limite de bytes (CWE-400 DoS) ===
   - id: sentinela-node-http-body-sem-limite

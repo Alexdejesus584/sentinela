@@ -314,9 +314,9 @@ def _cmd_scan(args: list[str], show_banner: bool = True) -> int:
     if not apenas_custom:
         if explicit_configs:
             for ec in explicit_configs:
-                configs.extend(["--config", ec])
+                configs.extend(["--config", "p/default" if ec == "auto" else ec])
         else:
-            configs.extend(["--config", "auto", "--config", "p/secrets"])
+            configs.extend(["--config", "p/default", "--config", "p/secrets"])
             if completo:
                 configs.extend(["--config", "p/security-audit", "--config", "p/owasp-top-ten"])
 
