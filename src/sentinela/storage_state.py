@@ -1,11 +1,9 @@
 """
 Armazenamento persistente do Motor Sentinela (~/.sentinela/central_state.json).
-Gerencia:
-- Chaves de API do Sentinela (snt_... com escopo leitura/escrita) para acesso local ou remoto
-- Configuração de Chave API de IA (OpenRouter, Google Gemini ou OpenAI)
-- Pastas/Projetos cadastrados para gerenciamento em qualquer diretório da máquina
-- Histórico de Relatórios de Auditoria (automáticos do motor e revisados por Agentes MCP)
-- Log de Auditoria de chamadas MCP / REST / UI
+REGRA DE OURO DE PRIVACIDADE E ESCOPO:
+- PROIBIDO vasculhar ou listar pastas do computador automaticamente.
+- Apenas a(s) pasta(s) que o próprio usuário informar explicitamente entram no escopo autorizado.
+- Chaves API (snt_...) podem inclusive ficar restritas a uma única pasta específica (allowed_path).
 """
 
 from __future__ import annotations
@@ -43,7 +41,11 @@ class SentinelaStore:
             try:
                 data = json.loads(self.state_path.read_text(encoding="utf-8"))
                 if isinstance(data, dict) and data.get("tokens"):
-                    data.setdefault("folders", [])
+                    # Garante que nenhuma pasta auto-descoberta sem flag user_explicit permaneça
+                    data["folders"] = [
+                        f for f in data.get("folders", [])
+                        if f.get("user_explicit") is True
+                    ]
                     data.setdefault("reports", [])
                     data.setdefault("audit", [])
                     data.setdefault("ai_config", {
@@ -52,11 +54,11 @@ class SentinelaStore:
                         "model": "openai/gpt-4o-mini",
                         "base_url": "https://openrouter.ai/api/v1",
                     })
+                    self._save_unlocked(data)
                     return data
             except Exception:
                 pass
 
-        # Cria chave API administrativa inicial (salva também em ~/.sentinela/local_admin_key.txt para uso local rápido)
         plain_admin = "snt_" + secrets.token_hex(20)
         self.bootstrap_token = plain_admin
         try:
@@ -65,18 +67,7 @@ class SentinelaStore:
         except Exception:
             pass
 
-        initial_folders: list[dict[str, Any]] = []
-        area_codar = Path(r"C:\AREA-DE CODAR")
-        if area_codar.is_dir():
-            for child in sorted(area_codar.iterdir()):
-                if child.is_dir() and not child.name.startswith("."):
-                    initial_folders.append({
-                        "id": child.name.lower().replace(" ", "-")[:32],
-                        "name": child.name,
-                        "path": str(child.resolve()),
-                        "added_at": _utc_now(),
-                    })
-
+        # Inicia com lista de pastas VAZIA (nenhuma pasta do computador é vasculhada sem o usuário colocar!)
         data = {
             "tokens": [
                 {
@@ -84,11 +75,12 @@ class SentinelaStore:
                     "name": "Chave Admin Principal",
                     "prefix": plain_admin[:12] + "...",
                     "scope": "escrita",
+                    "allowed_path": "",
                     "hash": _hash_token(plain_admin),
                     "created_at": _utc_now(),
                 }
             ],
-            "folders": initial_folders,
+            "folders": [],
             "reports": [],
             "audit": [],
             "ai_config": {
@@ -108,7 +100,6 @@ class SentinelaStore:
         tmp.replace(self.state_path)
 
     def get_local_admin_key(self) -> str:
-        """Retorna a chave local salva em ~/.sentinela/local_admin_key.txt (apenas para bootstrap em 127.0.0.1)."""
         key_file = self.state_path.parent / "local_admin_key.txt"
         if key_file.is_file():
             return key_file.read_text(encoding="utf-8").strip()
@@ -132,15 +123,23 @@ class SentinelaStore:
                 for t in self._data.get("tokens", [])
             ]
 
-    def create_token(self, name: str, scope: str = "escrita") -> tuple[dict[str, Any], str]:
+    def create_token(self, name: str, scope: str = "escrita", allowed_path: str = "") -> tuple[dict[str, Any], str]:
         if scope not in {"leitura", "escrita"}:
             scope = "escrita"
+        resolved_allowed = ""
+        if allowed_path.strip():
+            p = Path(allowed_path).expanduser().resolve()
+            if not p.is_dir():
+                raise ValueError(f"A pasta informada para vincular à chave não existe: {p}")
+            resolved_allowed = str(p)
+
         plain = "snt_" + secrets.token_hex(20)
         tok = {
             "id": "tok_" + secrets.token_hex(4),
             "name": name.strip() or "Chave API",
             "prefix": plain[:12] + "...",
             "scope": scope,
+            "allowed_path": resolved_allowed,
             "hash": _hash_token(plain),
             "created_at": _utc_now(),
         }
@@ -149,27 +148,32 @@ class SentinelaStore:
             self._save_unlocked()
         return {k: v for k, v in tok.items() if k != "hash"}, plain
 
-    def revoke_token(self, token_id: str) -> bool:
+    # ─── ESCOPO ESTRITO: APENAS PASTAS DEFINIDAS EXPLICITAMENTE PELO USUÁRIO ─
+    def list_folders(self, token_allowed_path: str = "") -> list[dict[str, Any]]:
         with self._lock:
-            tokens = self._data.get("tokens", [])
-            if len(tokens) <= 1:
-                return False  # Impede apagar a última chave de acesso
-            new_tokens = [t for t in tokens if t.get("id") != token_id]
-            if len(new_tokens) == len(tokens):
-                return False
-            self._data["tokens"] = new_tokens
-            self._save_unlocked()
-            return True
+            folders = list(self._data.get("folders", []))
+            if token_allowed_path:
+                norm = str(Path(token_allowed_path).resolve())
+                return [f for f in folders if str(Path(f["path"]).resolve()) == norm]
+            return folders
 
-    # ─── PASTAS GERENCIADAS ──────────────────────────────────────────────────
-    def list_folders(self) -> list[dict[str, Any]]:
+    def is_path_authorized(self, target: Path, token_allowed_path: str = "") -> bool:
+        """Garante que o caminho alvo foi explicitamente autorizado pelo usuário (sem vasculhar outras pastas)."""
+        resolved = target.resolve()
+        if token_allowed_path:
+            allowed_p = Path(token_allowed_path).resolve()
+            return resolved == allowed_p
+
         with self._lock:
-            return list(self._data.get("folders", []))
+            for f in self._data.get("folders", []):
+                if Path(f["path"]).resolve() == resolved:
+                    return True
+        return False
 
     def add_folder(self, path_str: str, name: str = "") -> dict[str, Any]:
         p = Path(path_str).expanduser().resolve()
         if not p.exists() or not p.is_dir():
-            raise ValueError(f"Diretório não encontrado na máquina: {p}")
+            raise ValueError(f"Pasta informada não encontrada: {p}")
 
         folder_name = name.strip() or p.name or str(p)
         folder_id = (folder_name.lower().replace(" ", "-")[:24] + "-" + secrets.token_hex(2)).strip("-")
@@ -178,6 +182,7 @@ class SentinelaStore:
             for existing in self._data["folders"]:
                 if Path(existing["path"]).resolve() == p:
                     existing["name"] = folder_name
+                    existing["user_explicit"] = True
                     self._save_unlocked()
                     return dict(existing)
 
@@ -185,6 +190,7 @@ class SentinelaStore:
                 "id": folder_id,
                 "name": folder_name,
                 "path": str(p),
+                "user_explicit": True,
                 "added_at": _utc_now(),
             }
             self._data["folders"].insert(0, entry)
@@ -246,7 +252,6 @@ class SentinelaStore:
         report["id"] = rep_id
         report.setdefault("created_at", _utc_now())
 
-        # Grava arquivo completo em ~/.sentinela/relatorios/<id>.json e .md
         json_file = self.reports_dir / f"{rep_id}.json"
         json_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         if report.get("markdown"):
@@ -267,7 +272,6 @@ class SentinelaStore:
             "tests_failed": report.get("tests_failed", 0),
         }
         with self._lock:
-            # Substitui se mesmo ID ou insere no topo
             self._data["reports"] = [r for r in self._data.get("reports", []) if r.get("id") != rep_id]
             self._data["reports"].insert(0, summary)
             self._data["reports"] = self._data["reports"][:50]

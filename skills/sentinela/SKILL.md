@@ -1,63 +1,47 @@
 ---
 name: sentinela
 description: >-
-  Plataforma modular de auditoria defensiva de código com o Motor Sentinela CLI (SAST com regras
-  customizadas evolutivas + módulos de exposição/headers + checklist das 19 classes). Use SEMPRE que
-  o usuário pedir para auditar um repositório/pasta, procurar vulnerabilidades/falhas de segurança no
-  código, rodar o Sentinela, iniciar auditoria de Bug Bounty em código aberto, revisar segurança antes
-  de deploy ou implantar novas regras/ferramentas/skills no Sentinela. Se `sentinela` não estiver
-  instalado na máquina, instale automaticamente via `uv tool install git+https://github.com/Alexdejesus584/sentinela.git`.
+  Plataforma modular de auditoria defensiva de código com o Motor Sentinela (Interface Gráfica Cyber Defense HUD
+  ao vivo + Servidor MCP integrado + SAST com regras customizadas + Relatório Final para cliente). Use SEMPRE que
+  o usuário pedir para auditar uma pasta/repositório, procurar vulnerabilidades, acompanhar testes/scan na interface
+  gráfica ou gerar relatório de segurança. PROIBIDO vasculhar outras pastas do computador: opere exclusivamente na
+  pasta escolhida pelo usuário.
 ---
 
-# 🛡️ Motor Sentinela — Skill Oficial para Agentes de IA
+# 🛡️ Motor Sentinela — Skill Oficial (HUD Gráfico Ao Vivo + MCP + SAST)
 
-O **Sentinela (`sentinela`)** é a plataforma CLI modular de auditoria de código do Alex de Jesus (`https://github.com/Alexdejesus584/sentinela.git`), com arquitetura aberta para evolução contínua de **regras SAST**, **ferramentas/módulos plugáveis** e **skills**.
+O **Sentinela (`sentinela`)** (`https://github.com/Alexdejesus584/sentinela.git`) possui **Interface Gráfica Web em Tempo Real (Cyber Defense HUD)** e **Servidor MCP** integrados na mesma porta local (padrão `127.0.0.1:8787`, configurável via `--porta <PORTA>`).
+
+> **REGRA INQUEBRÁVEL DE PRIVACIDADE:** É **PROIBIDO** vasculhar pastas do computador. Escanear **exclusivamente** a pasta que o usuário informar.
 
 ---
 
-## Passo 0: Garantir instalação do executável `sentinela`
-
-Verifique se `sentinela` está instalado (`sentinela --version` ou `%USERPROFILE%\.local\bin\sentinela.exe` / `~/.local/bin/sentinela`).
-Se não estiver, instale imediatamente com 1 comando:
+## Passo 0: Instalação (Caso ainda não esteja na máquina)
 
 ```bash
+sentinela --version
+# Se não existir, instale via uv (sem .exe avulso barrado pelo Windows Defender):
 uv tool install git+https://github.com/Alexdejesus584/sentinela.git
-# alternativa: pipx install git+https://github.com/Alexdejesus584/sentinela.git
 ```
 
 ---
 
-## Passo 1: Executar o Pipeline do Motor `sentinela` (CLI ou MCP sincronizado ao HUD)
+## Passo 1: Subir a Interface Gráfica + Servidor MCP na Porta Local
 
-Se o painel HUD (`http://127.0.0.1:8787`) estiver ativo, chame `POST http://127.0.0.1:8787/mcp` (`auditar_pasta` + `publicar_relatorio_agente` com `Authorization: Bearer <chave em ~/.sentinela/local_admin_key.txt>`) para que o usuário acompanhe a execução ao vivo na tela e receba o Relatório Final no painel!
+Inicie o servidor do Sentinela apontando **apenas** para a pasta escolhida pelo usuário (na porta `8787` ou outra porta livre com `--porta <PORTA>`):
 
-Ou pelo terminal:
 ```bash
-# Painel Gráfico + Gerenciador de Pastas + Servidor MCP HTTP:
-sentinela painel "<pasta-do-projeto>"
-
-# Servidor MCP via STDIO:
-sentinela mcp
-
-# Pipeline Completo via CLI:
-sentinela auditar "<pasta-do-projeto>" --completo
+sentinela painel "<pasta-escolhida-pelo-usuario>" --porta 8787 --sem-abrir
 ```
 
-Comandos de inspeção e expansão:
-- `sentinela ferramentas` — lista ferramentas plugadas em `src/sentinela/tools/`
-- `sentinela regras` — lista regras próprias em `src/sentinela/rules/`
-- `sentinela validar` — valida regras YAML adicionadas/editadas
-- `sentinela skills` — lista skills embarcadas em `skills/`
-- `sentinela checklist` — exibe o checklist reverso das 19 classes
+Abra `http://127.0.0.1:8787` (ou a porta usada) no navegador para o usuário acompanhar cada etapa e arquivo em tempo real!
 
 ---
 
-## Passo 2: Triagem + Auditoria Manual das 19 Classes
+## Passo 2: Executar a Auditoria via MCP (`POST http://127.0.0.1:<PORTA>/mcp`) e Publicar o Relatório Final
 
-1. **Confirme cada candidato na cadeia real** (`rota -> middleware -> validação -> banco/arquivo/DOM`) e descarte falsos positivos.
-2. **Execute a auditoria manual obrigatória das classes lógicas:**
-   - Controle de acesso / IDOR / BOLA
-   - Comparação de rotas-irmãs (`login` vs `salvar`/`reset`/`verify`) buscando bypass de rate-limit ou limpeza incompleta (Método C1)
-   - Race conditions (TOCTOU em arquivos/contadores sem lock exclusivo) e DoS por body sem limite
-   - DOM XSS (`innerHTML`, `href` sem filtro de protocolo `http/https`, quebra de atributo `onclick`), persistência em `localStorage` e CSRF/CSP.
-3. **Entregue diagnóstico completo:** severidade, `arquivo:linha`, causa-raiz comprovada e correção defensiva.
+Autentique com `Authorization: Bearer <chave em ~/.sentinela/local_admin_key.txt>`:
+
+1. Chame a tool MCP **`auditar_pasta`** (`{"caminho": "<pasta-escolhida>", "modo": "completo"}`) — a interface gráfica transmite o progresso arquivo por arquivo ao vivo!
+2. Faça a revisão humana/técnica das **19 classes** (`sentinela checklist`: controle de acesso/IDOR, bypass de rate-limit em rotas-irmãs, lógica de negócio, race conditions, DOM XSS, segredos, CSP/headers), descartando falsos positivos.
+3. Chame a tool MCP **`publicar_relatorio_agente`** (`{"parecer_markdown": "...", "nota_revisada": "..."}`) para publicar o **Relatório Final completo para o cliente** direto na aba **Relatório** da interface gráfica (com exportação PDF, Markdown e JSON)!

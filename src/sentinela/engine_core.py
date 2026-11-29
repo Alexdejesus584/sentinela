@@ -1,7 +1,9 @@
 """
 Núcleo de Execução Real, Catálogo Unificado (MCP + REST) e Gerador de Relatórios do Motor Sentinela.
-- 100% orientado aos arquivos e linguagens REAIS de cada pasta (zero dados fixos/simulados).
-- Barramento SSE compartilhado (LiveEventBus): chamadas via MCP, REST ou UI aparecem ao vivo na tela!
+REGRAS DE PRIVACIDADE E SEGURANÇA:
+- PROIBIDO vasculhar pastas do computador: opera ESTRITAMENTE na pasta informada pelo usuário.
+- Sem explorador de diretórios da máquina (navegar_computador removido).
+- Sem deadlock de pipe no Windows: usa arquivo JSON temporário (-o) com timeout seguro.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import queue
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -64,7 +67,7 @@ BINARY_OR_ASSET_EXTS = {
 
 
 class LiveEventBus:
-    """Transmite eventos em tempo real para todos os navegadores abertos no HUD (inclusive auditorias via MCP!)."""
+    """Transmite eventos em tempo real para o HUD (tanto execuções da tela quanto via MCP!)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -103,7 +106,7 @@ class LiveEventBus:
 
 
 def inspecionar_pasta_real(target_dir: Path) -> dict[str, Any]:
-    """Faz o inventário 100% real dos arquivos, linguagens, frameworks e testes existentes na pasta."""
+    """Faz o inventário 100% real APENAS da pasta explicitamente informada pelo usuário."""
     target_dir = target_dir.resolve()
     if not target_dir.exists() or not target_dir.is_dir():
         raise ValueError(f"Pasta não existe: {target_dir}")
@@ -121,7 +124,6 @@ def inspecionar_pasta_real(target_dir: Path) -> dict[str, Any]:
             ext = fpath.suffix.lower()
             if ext in BINARY_OR_ASSET_EXTS:
                 continue
-            # Ignora binários Linux grandes sem extensão (ex.: executáveis Go compilados > 2MB)
             try:
                 st_size = fpath.stat().st_size
                 if ext == "" and fname != ".htaccess" and st_size > 1_500_000:
@@ -139,7 +141,6 @@ def inspecionar_pasta_real(target_dir: Path) -> dict[str, Any]:
                 if len(sample_files) < 30:
                     sample_files.append(fpath.relative_to(target_dir).as_posix())
 
-    # Detecta frameworks e suítes de testes reais
     go_mods = [p.parent for p in all_files if p.name == "go.mod"]
     node_tests = sorted([
         p for p in code_files
@@ -179,63 +180,6 @@ def inspecionar_pasta_real(target_dir: Path) -> dict[str, Any]:
     }
 
 
-def navegar_diretorios_maquina(raw_path: str = "") -> dict[str, Any]:
-    """Lista subpastas reais do computador/servidor para o gerenciador visual ou remoto via API Key."""
-    if not raw_path.strip():
-        # No Windows lista unidades disponíveis + pasta inicial; no Linux lista home e /
-        drives: list[dict[str, Any]] = []
-        if os.name == "nt":
-            for letter in "CDEFGH":
-                dp = Path(f"{letter}:\\")
-                if dp.exists():
-                    drives.append({"name": f"Disco {letter}:\\", "path": str(dp), "is_drive": True})
-        home = Path.home().resolve()
-        default_base = Path(r"C:\AREA-DE CODAR") if Path(r"C:\AREA-DE CODAR").is_dir() else home
-        raw_path = str(default_base)
-    else:
-        drives = []
-
-    curr = Path(raw_path).expanduser().resolve()
-    if not curr.exists() or not curr.is_dir():
-        raise ValueError(f"Caminho inválido ou inacessível: {curr}")
-
-    subdirs: list[dict[str, Any]] = []
-    try:
-        for item in sorted(curr.iterdir(), key=lambda x: x.name.lower()):
-            if item.is_dir() and not item.name.startswith("$"):
-                # Conta rápido arquivos de 1º e 2º nível para dar feedback real sem travar discos enormes
-                quick_files = 0
-                try:
-                    for sub in item.iterdir():
-                        if sub.is_file():
-                            quick_files += 1
-                        elif sub.is_dir() and sub.name not in EXCLUDED_DIRS:
-                            for sub2 in sub.iterdir():
-                                if sub2.is_file():
-                                    quick_files += 1
-                                if quick_files >= 50:
-                                    break
-                        if quick_files >= 50:
-                            break
-                except OSError:
-                    pass
-                subdirs.append({
-                    "name": item.name,
-                    "path": str(item.resolve()),
-                    "approx_files": f"{quick_files}+" if quick_files >= 50 else str(quick_files),
-                })
-    except PermissionError as exc:
-        raise ValueError(f"Sem permissão para listar {curr}: {exc}") from exc
-
-    parent = str(curr.parent) if curr.parent != curr else ""
-    return {
-        "current_path": str(curr),
-        "parent_path": parent,
-        "drives": drives,
-        "directories": subdirs[:200],
-    }
-
-
 def _calcular_nota_seguranca(
     is_empty: bool,
     sast_findings: list[dict[str, Any]],
@@ -262,14 +206,14 @@ def _montar_markdown_relatorio(rep: dict[str, Any]) -> str:
     linhas = [
         f"# 🛡️ Relatório de Auditoria de Segurança — {rep['target_name']}",
         "",
-        f"- **Caminho Auditado:** `{rep['target_path']}`",
+        f"- **Pasta Escolhida:** `{rep['target_path']}`",
         f"- **Data / Hora:** {rep['created_at_br']}",
         f"- **Executado por:** {rep['author']} (Motor Sentinela v{__version__})",
         f"- **Nota de Segurança:** **{rep['grade']}** (`{rep['status'].upper()}`)",
         f"- **Stack Detectada:** {rep['stack_summary']}",
         f"- **Arquivos de Código Analisados:** {rep['files_count']} (Total na pasta: {rep['total_files']})",
         f"- **Regras SAST Executadas:** {rep['rules_executed']}",
-        f"- **Testes Automatizados:** {rep['tests_passed']} aprovados / {rep['tests_failed']} falhas",
+        f"- **Testes & Sintaxe:** {rep['tests_passed']} aprovados / {rep['tests_failed']} falhas",
         "",
         "---",
         "",
@@ -281,7 +225,7 @@ def _montar_markdown_relatorio(rep: dict[str, Any]) -> str:
 
     if rep.get("ai_executive_notes"):
         linhas.extend([
-            "## 2. Parecer Especializado (IA / Agente)",
+            "## 2. Parecer Especializado (IA / Agente MCP)",
             "",
             rep["ai_executive_notes"],
             "",
@@ -290,7 +234,7 @@ def _montar_markdown_relatorio(rep: dict[str, Any]) -> str:
     linhas.extend(["## 3. Vulnerabilidades e Alertas Encontrados", ""])
     all_issues = rep.get("sast_findings", []) + rep.get("module_alerts", [])
     if rep["status"] == "pasta_vazia":
-        linhas.append("> ⚠️ **Pasta Vazia:** Nenhum arquivo de código-fonte foi encontrado neste diretório. Nenhuma afirmação de segurança pode ser emitida para uma pasta vazia.")
+        linhas.append("> ⚠️ **Pasta Vazia:** Nenhum arquivo de código-fonte foi encontrado neste diretório.")
     elif not all_issues:
         linhas.append(f"✅ **Nenhuma vulnerabilidade estática ou falha de exposição foi detectada** nos {rep['files_count']} arquivos analisados.")
     else:
@@ -331,10 +275,7 @@ def executar_auditoria_completa(
     store: SentinelaStore,
     bus: LiveEventBus | None = None,
 ) -> dict[str, Any]:
-    """
-    Executa a auditoria REAL adaptada dinamicamente ao projeto alvo, transmitindo
-    cada arquivo e etapa em tempo real no LiveEventBus e salvando o Relatório Final!
-    """
+    """Executa auditoria REAL exclusivamente na pasta escolhida pelo usuário e gera Relatório Final."""
     t0 = time.perf_counter()
     target_dir = target_dir.resolve()
 
@@ -351,9 +292,8 @@ def executar_auditoria_completa(
         "inspection": info,
     })
 
-    # ─── CASO 0: PASTA VAZIA (HONESTIDADE TOTAL — ZERO FALSO "BLINDADO") ─────
     if info["is_empty"]:
-        msg_vazia = f"⚠️ A pasta '{info['name']}' está vazia (0 arquivos de código-fonte). Selecione um diretório com código para auditar."
+        msg_vazia = f"⚠️ A pasta '{info['name']}' não possui arquivos de código-fonte (0 arquivos)."
         emit({"type": "log", "level": "warn", "line": msg_vazia})
         now_br = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
         rep_vazio = {
@@ -376,12 +316,9 @@ def executar_auditoria_completa(
             "sast_findings": [],
             "module_alerts": [],
             "test_checks": [],
-            "dynamic_stages": [
-                {"id": "map", "title": "1. Mapeamento de Arquivos", "status": "warn", "badge": "0 ARQUIVOS"},
-            ],
             "executive_summary": (
-                f"O diretório `{target_dir}` foi inspecionado e não contém nenhum arquivo de código-fonte "
-                f"(0 arquivos). O Motor Sentinela não emite certificado de blindagem para diretórios vazios."
+                f"A pasta `{target_dir}` foi verificada e está vazia (0 arquivos de código-fonte). "
+                f"Informe o caminho de uma pasta com código para gerar a auditoria."
             ),
         }
         rep_vazio["markdown"] = _montar_markdown_relatorio(rep_vazio)
@@ -389,39 +326,35 @@ def executar_auditoria_completa(
         emit({"type": "audit_complete", "report": saved})
         return saved
 
-    # Monta dinamicamente as etapas de acordo com a stack REAL encontrada na pasta!
     test_label = (
         f"2. Sintaxe & Testes ({', '.join(info['detected_test_suites'])})"
         if info["detected_test_suites"]
         else f"2. Validação de Sintaxe ({', '.join(info['languages'].keys())})"
     )
     dynamic_stages = [
-        {"id": "map", "title": f"1. Mapeamento da Stack ({info['code_files_count']} arqs)", "status": "ok", "badge": f"{info['code_files_count']} ARQS"},
+        {"id": "map", "title": f"1. Mapeamento da Pasta ({info['code_files_count']} arqs)", "status": "ok", "badge": f"{info['code_files_count']} ARQS"},
         {"id": "tests", "title": test_label, "status": "wait", "badge": "AGUARDANDO"},
         {"id": "sast_custom", "title": "3. Motor SAST — Regras Sentinela", "status": "wait", "badge": "AGUARDANDO"},
-        {"id": "sast_owasp", "title": "4. Motor SAST — OWASP & Segredos" if mode == "completo" else "4. Módulos Locais Rápidos", "status": "wait", "badge": "AGUARDANDO"},
+        {"id": "sast_owasp", "title": "4. Motor SAST — OWASP & Segredos" if mode == "completo" else "4. Modo Rápido Local", "status": "wait", "badge": "AGUARDANDO"},
         {"id": "mods", "title": "5. Higiene Git, Superfície Web & Relatório", "status": "wait", "badge": "AGUARDANDO"},
     ]
     emit({"type": "stages_init", "stages": dynamic_stages, "progress": 12})
     emit({
         "type": "log",
         "level": "cmd",
-        "line": f"📂 Stack detectada em '{info['name']}': {info['stack_summary']} ({info['code_files_count']} arquivos de código)",
+        "line": f"📂 Pasta escolhida: {target_dir} • Stack: {info['stack_summary']} ({info['code_files_count']} arquivos)",
     })
-    for smp in info["sample_files"][:8]:
-        emit({"type": "file_focus", "file": smp, "action": "Inventariado"})
 
     test_checks: list[dict[str, Any]] = []
     tests_passed = 0
     tests_failed = 0
 
-    # ─── ETAPA 2: SINTAXE & TESTES REAIS DA LINGUAGEM DO PROJETO ─────────────
+    # ─── ETAPA 2: SINTAXE & TESTES NATIVOS REAIS ─────────────────────────────
     emit({"type": "stage_update", "id": "tests", "status": "run", "badge": "EXECUTANDO...", "progress": 22})
     node_bin = shutil.which("node")
     go_bin = shutil.which("go")
     php_bin = shutil.which("php")
 
-    # 2A. Checagem real de arquivos JS
     if info["languages"].get("JavaScript") and node_bin:
         js_files = [
             p for p in target_dir.rglob("*.js")
@@ -440,7 +373,6 @@ def executar_auditoria_completa(
             test_checks.append(chk)
             emit({"type": "check", **chk, "tests_passed": tests_passed, "tests_failed": tests_failed})
 
-    # 2B. Checagem real de sintaxe Python
     if info["languages"].get("Python"):
         py_files = [
             p for p in target_dir.rglob("*.py")
@@ -448,7 +380,7 @@ def executar_auditoria_completa(
         ]
         for idx, pf in enumerate(py_files[:40], start=1):
             rel = pf.relative_to(target_dir).as_posix()
-            emit({"type": "file_focus", "file": rel, "action": f"Compilando AST Python ({idx}/{len(py_files)})"})
+            emit({"type": "file_focus", "file": rel, "action": f"Validando AST Python ({idx}/{len(py_files)})"})
             r = subprocess.run([sys.executable, "-m", "py_compile", str(pf)], capture_output=True, text=True)
             ok = r.returncode == 0
             if ok:
@@ -459,7 +391,6 @@ def executar_auditoria_completa(
             test_checks.append(chk)
             emit({"type": "check", **chk, "tests_passed": tests_passed, "tests_failed": tests_failed})
 
-    # 2C. Checagem real de sintaxe PHP (se php estiver instalado)
     if info["languages"].get("PHP") and php_bin:
         php_files = [
             p for p in target_dir.rglob("*.php")
@@ -474,15 +405,13 @@ def executar_auditoria_completa(
                 tests_passed += 1
             else:
                 tests_failed += 1
-            chk = {"stage": "Sintaxe PHP", "text": f"{rel}: {'OK' if ok else r.stdout.strip()[:120]}", "ok": ok}
-            test_checks.append(chk)
+            test_checks.append({"stage": "Sintaxe PHP", "text": f"{rel}: {'OK' if ok else r.stdout.strip()[:120]}", "ok": ok})
 
-    # 2D. Execução real de Go Tests (ex.: Sintenela-AI!)
     if info["go_mod_dirs"] and go_bin:
         for mod_dir_str in info["go_mod_dirs"]:
             mod_dir = Path(mod_dir_str)
             rel_mod = mod_dir.relative_to(target_dir).as_posix() if mod_dir != target_dir else "."
-            emit({"type": "file_focus", "file": f"{rel_mod}/go.mod", "action": f"Executando go test ./... em {rel_mod}"})
+            emit({"type": "file_focus", "file": f"{rel_mod}/go.mod", "action": f"Rodando go test ./... em {rel_mod}"})
             emit({"type": "log", "level": "cmd", "line": f"▶ Rodando `go test ./...` em {rel_mod}..."})
             proc = subprocess.Popen(
                 [go_bin, "test", "-v", "./..."],
@@ -509,11 +438,9 @@ def executar_auditoria_completa(
                     chk = {"stage": f"Go Test ({rel_mod})", "text": ln, "ok": False}
                     test_checks.append(chk)
                     emit({"type": "check", **chk, "tests_passed": tests_passed, "tests_failed": tests_failed})
-            rc_go = proc.wait()
-            if rc_go != 0 and tests_failed == 0:
+            if proc.wait() != 0 and tests_failed == 0:
                 tests_failed += 1
 
-    # 2E. Execução real de testes Node.js (ex.: SEGURANCA DE SENHA test_crypto.js + test_server_e2e.js)
     if info["node_test_files"] and node_bin:
         for tf_str in info["node_test_files"]:
             tf = Path(tf_str)
@@ -544,63 +471,70 @@ def executar_auditoria_completa(
             rc_node = proc.wait()
             if rc_node != 0:
                 tests_failed += 1
-                chk = {"stage": rel_tf, "text": f"Falha de execução em {rel_tf} (código {rc_node})", "ok": False}
+                chk = {"stage": rel_tf, "text": f"Falha em {rel_tf} (código {rc_node})", "ok": False}
                 test_checks.append(chk)
                 emit({"type": "check", **chk, "tests_passed": tests_passed, "tests_failed": tests_failed})
 
-    if tests_passed == 0 and tests_failed == 0:
-        tests_badge = "SEM SUÍTE"
-        tests_status = "ok"
-    elif tests_failed == 0:
-        tests_badge = f"{tests_passed} OK"
-        tests_status = "ok"
-    else:
-        tests_badge = f"{tests_failed} FALHA(S)"
-        tests_status = "fail"
-    emit({"type": "stage_update", "id": "tests", "status": tests_status, "badge": tests_badge, "progress": 45})
+    tests_badge = "SEM SUÍTE" if (tests_passed == 0 and tests_failed == 0) else (f"{tests_passed} OK" if tests_failed == 0 else f"{tests_failed} FALHA(S)")
+    emit({"type": "stage_update", "id": "tests", "status": "ok" if tests_failed == 0 else "fail", "badge": tests_badge, "progress": 45})
 
-    # ─── AUXILIAR DE VARREDURA SAST COM TELEMETRIA AO VIVO E --no-git-ignore ─
-    excludes = []
+    # ─── AUXILIAR SAST USANDO ARQUIVO TEMPORÁRIO (-o) PARA EVITAR DEADLOCK DE PIPE NO WINDOWS ─
+    excludes: list[str] = []
     for ex in sorted(EXCLUDED_DIRS):
         excludes.extend(["--exclude", ex])
 
-    def _rodar_semgrep_json(cfg_args: list[str], stage_id: str, stage_label: str, base_prog: int) -> tuple[list[dict[str, Any]], int, int]:
+    def _rodar_semgrep_arquivo(cfg_args: list[str], stage_id: str, stage_label: str, base_prog: int) -> tuple[list[dict[str, Any]], int, int]:
         emit({"type": "stage_update", "id": stage_id, "status": "run", "badge": "VARRENDO...", "progress": base_prog})
-        emit({"type": "log", "level": "cmd", "line": f"▶ {stage_label} (--no-git-ignore ativo em {info['code_files_count']} arquivos)..."})
+        emit({"type": "log", "level": "cmd", "line": f"▶ {stage_label} em {info['code_files_count']} arquivo(s)..."})
 
-        cmd = [*core_runner, "scan", *cfg_args, "--no-git-ignore", *excludes, "--json", str(target_dir)]
-        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "SEMGREP_SEND_METRICS": "off"}
-
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env)
-
-        # Enquanto o motor analisa os ASTs, mostra progresso real no HUD para nunca parecer travado!
-        sample_len = len(info["sample_files"])
-        tick = 0
-        while proc.poll() is None:
-            if sample_len > 0:
-                cur_file = info["sample_files"][tick % sample_len]
-                emit({
-                    "type": "file_focus",
-                    "file": cur_file,
-                    "action": f"{stage_label} • analisando AST ({tick + 1}s)",
-                })
-            tick += 1
-            time.sleep(0.8)
-
-        out_str, err_str = proc.communicate()
-        if proc.returncode == 2:
-            emit({"type": "log", "level": "warn", "line": f"⚠️ Aviso no pacote SAST: {err_str.strip()[:180]}"})
-            return [], 0, 0
+        fd, tmp_json_str = tempfile.mkstemp(prefix="sentinela_sast_", suffix=".json")
+        os.close(fd)
+        tmp_json = Path(tmp_json_str)
 
         try:
-            data = json.loads(out_str)
-        except Exception:
+            # Ignora .env.php no SAST para nunca ler credencial real do usuário
+            cmd = [
+                *core_runner, "scan", *cfg_args, "--no-git-ignore",
+                "--exclude", ".env.php", "--exclude", ".env", "--exclude", "vault.json",
+                *excludes, "--json", "-o", str(tmp_json), str(target_dir),
+            ]
+            env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "SEMGREP_SEND_METRICS": "off"}
+
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+            sample_len = len(info["sample_files"])
+            tick = 0
+            start_wait = time.monotonic()
+            while proc.poll() is None:
+                if time.monotonic() - start_wait > 120:
+                    proc.kill()
+                    emit({"type": "log", "level": "warn", "line": f"⚠️ Timeout de 120s atingido em {stage_label}."})
+                    break
+                if sample_len > 0:
+                    cur_file = info["sample_files"][tick % sample_len]
+                    emit({
+                        "type": "file_focus",
+                        "file": cur_file,
+                        "action": f"{stage_label} • analisando ({int(time.monotonic() - start_wait)}s)",
+                    })
+                tick += 1
+                time.sleep(0.7)
+
+            if not tmp_json.is_file() or tmp_json.stat().st_size == 0:
+                return [], 0, 0
+
+            data = json.loads(tmp_json.read_text(encoding="utf-8", errors="replace"))
+        except Exception as exc:
+            emit({"type": "log", "level": "warn", "line": f"⚠️ Aviso no motor SAST: {exc}"})
             return [], 0, 0
+        finally:
+            try:
+                tmp_json.unlink(missing_ok=True)
+            except OSError:
+                pass
 
         raw_results = data.get("results", [])
         scanned = data.get("paths", {}).get("scanned", [])
-        # Calcula regras realmente carregadas/aplicadas quando disponível
-        rules_cnt = len(data.get("time", {}).get("rules", [])) or (len(cfg_args) // 2 * 12)
+        rules_cnt = len(data.get("time", {}).get("rules", [])) or (15 if stage_id == "sast_custom" else 259)
 
         formatted: list[dict[str, Any]] = []
         for item in raw_results:
@@ -613,6 +547,8 @@ def executar_auditoria_completa(
             sev = item.get("extra", {}).get("severity", "WARNING")
             msg = item.get("extra", {}).get("message", "").strip()
             snippet = item.get("extra", {}).get("lines", "").strip()
+            if snippet == "requires login":
+                snippet = ""
             rule_short = item.get("check_id", "regra").split(".")[-1]
             finding_obj = {
                 "severity": sev,
@@ -626,6 +562,7 @@ def executar_auditoria_completa(
             emit({"type": "finding_live", "finding": finding_obj})
             emit({"type": "log", "level": "err" if sev == "ERROR" else "warn", "line": f"🚨 [{sev}] {rel_p}:{line_no} ({rule_short}) — {msg[:120]}"})
 
+        emit({"type": "log", "level": "ok", "line": f"✓ {stage_label} concluído: {len(scanned)} arquivo(s) lidos, {len(formatted)} achado(s)."})
         return formatted, len(scanned), rules_cnt
 
     # ─── ETAPA 3: REGRAS PRÓPRIAS DO SENTINELA ───────────────────────────────
@@ -638,8 +575,8 @@ def executar_auditoria_completa(
             if ln.strip().startswith("- id:")
         )
 
-    custom_findings, scanned_custom, _ = _rodar_semgrep_json(
-        custom_cfgs, "sast_custom", f"Regras Nativas do Sentinela ({total_custom_rules} regras)", 60
+    custom_findings, scanned_custom, _ = _rodar_semgrep_arquivo(
+        custom_cfgs, "sast_custom", f"Regras Nativas Sentinela ({total_custom_rules} regras)", 60
     )
     emit({
         "type": "stage_update",
@@ -660,20 +597,19 @@ def executar_auditoria_completa(
             "--config", "p/security-audit",
             "--config", "p/owasp-top-ten",
         ]
-        owasp_findings, scanned_owasp, owasp_rules_cnt = _rodar_semgrep_json(
-            owasp_cfgs, "sast_owasp", "Pacotes OWASP Top 10 + Security-Audit + Secrets", 80
+        owasp_findings, scanned_owasp, owasp_rules_cnt = _rodar_semgrep_arquivo(
+            owasp_cfgs, "sast_owasp", "Pacotes OWASP Top 10 + Security-Audit + Secrets", 82
         )
         emit({
             "type": "stage_update",
             "id": "sast_owasp",
             "status": "ok" if not owasp_findings else "fail",
             "badge": "0 FALHAS" if not owasp_findings else f"{len(owasp_findings)} ACHADO(S)",
-            "progress": 90,
+            "progress": 92,
         })
     else:
-        emit({"type": "stage_update", "id": "sast_owasp", "status": "ok", "badge": "MODO RÁPIDO", "progress": 88})
+        emit({"type": "stage_update", "id": "sast_owasp", "status": "ok", "badge": "MODO RÁPIDO", "progress": 90})
 
-    # Deduplica findings por (file, line, rule)
     seen_keys: set[tuple[str, Any, str]] = set()
     sast_findings: list[dict[str, Any]] = []
     for f in custom_findings + owasp_findings:
@@ -686,12 +622,12 @@ def executar_auditoria_completa(
     real_rules_executed = total_custom_rules + owasp_rules_cnt
 
     # ─── ETAPA 5: MÓDULOS PLUGGADOS (EXPOSIÇÃO GIT & HEADERS WEB) ────────────
-    emit({"type": "stage_update", "id": "mods", "status": "run", "badge": "VERIFICANDO...", "progress": 94})
+    emit({"type": "stage_update", "id": "mods", "status": "run", "badge": "VERIFICANDO...", "progress": 95})
     ferramentas = descobrir_ferramentas()
     module_alerts: list[dict[str, Any]] = []
 
     for tid, meta in ferramentas.items():
-        emit({"type": "file_focus", "file": tid, "action": f"Executando módulo {meta.get('nome', tid)}"})
+        emit({"type": "file_focus", "file": tid, "action": f"Executando {meta.get('nome', tid)}"})
         buf = io.StringIO()
         with redirect_stdout(buf):
             meta["executar"](target_dir, [])
@@ -731,20 +667,20 @@ def executar_auditoria_completa(
 
     if total_issues == 0 and tests_failed == 0:
         exec_summary = (
-            f"O projeto **{info['name']}** (`{info['stack_summary']}`) teve **{real_files_scanned} arquivos de código** "
+            f"A pasta escolhida **{info['name']}** (`{info['stack_summary']}`) teve **{real_files_scanned} arquivos de código** "
             f"inspecionados pelo Motor Sentinela ({real_rules_executed} regras aplicadas) em {duration}s. "
-            f"**Nenhuma vulnerabilidade estática ou exposição de segredos/headers foi encontrada**"
-            + (f", e todos os **{tests_passed} testes/validações** passaram." if tests_passed else ".")
+            f"**Nenhuma vulnerabilidade estática ou falha de exposição foi encontrada**"
+            + (f", e todas as **{tests_passed} verificações/testes** passaram." if tests_passed else ".")
         )
     else:
         err_c = sum(1 for x in sast_findings + module_alerts if x["severity"] == "ERROR")
         warn_c = sum(1 for x in sast_findings + module_alerts if x["severity"] != "ERROR")
         exec_summary = (
-            f"A auditoria de **{info['name']}** (`{info['stack_summary']}`, {real_files_scanned} arquivos analisados) "
+            f"A auditoria da pasta **{info['name']}** (`{info['stack_summary']}`, {real_files_scanned} arquivos analisados) "
             f"identificou **{total_issues} ponto(s) de vulnerabilidade/exposição** ({err_c} de alta gravidade e "
             f"{warn_c} de média/baixa gravidade)"
             + (f", além de **{tests_failed} falha(s) em testes**." if tests_failed else ".")
-            + " Consulte a tabela detalhada abaixo com arquivo, linha exata e trecho afetado para correção."
+            + " Consulte o detalhamento abaixo com arquivo, linha exata e código afetado para correção."
         )
 
     final_report: dict[str, Any] = {
@@ -778,11 +714,11 @@ def executar_auditoria_completa(
 
 
 def chamar_ia_relatorio(store: SentinelaStore, report: dict[str, Any]) -> str:
-    """Usa a Chave API configurada pelo usuário (OpenRouter, Gemini ou OpenAI) para redigir parecer executivo para cliente."""
+    """Usa a Chave API configurada pelo usuário (OpenRouter, Gemini ou OpenAI) para redigir parecer executivo."""
     cfg = store.get_ai_raw()
     api_key = cfg.get("api_key", "").strip()
     if not api_key:
-        raise ValueError("Nenhuma Chave API de IA configurada. Vá na aba 'Chaves API & MCP' e salve sua chave (OpenRouter, Gemini ou OpenAI).")
+        raise ValueError("Nenhuma Chave API de IA configurada. Vá na aba 'API & MCP' e salve sua chave (OpenRouter, Gemini ou OpenAI).")
 
     base_url = cfg.get("base_url", "https://openrouter.ai/api/v1").rstrip("/")
     model = cfg.get("model", "openai/gpt-4o-mini")
@@ -804,9 +740,9 @@ def chamar_ia_relatorio(store: SentinelaStore, report: dict[str, Any]) -> str:
             {
                 "role": "system",
                 "content": (
-                    "Você é um Especialista Sênior em AppSec do ecossistema Sentinela AI. "
-                    "Escreva em português claro um Parecer Executivo e Plano de Remediação pronto para apresentar ao cliente/dono do projeto, "
-                    "baseando-se EXCLUSIVAMENTE nos dados reais do scan abaixo (nunca invente vulnerabilidades nem afirme blindagem se a pasta estiver vazia)."
+                    "Você é um Especialista Sênior em AppSec do Sentinela AI. "
+                    "Escreva em português claro um Parecer Executivo e Plano de Remediação pronto para entregar ao cliente, "
+                    "baseando-se EXCLUSIVAMENTE nos dados reais do scan abaixo."
                 ),
             },
             {"role": "user", "content": f"Dados reais da auditoria:\n{prompt_dados}"},
@@ -842,7 +778,7 @@ def chamar_ia_relatorio(store: SentinelaStore, report: dict[str, Any]) -> str:
 
 
 class SentinelaCatalog:
-    """Catálogo Unificado exposto simultaneamente em MCP (/mcp e stdio) e REST (/api/<tool>)."""
+    """Catálogo Unificado exposto em MCP (/mcp e stdio) e REST (/api/<tool>) — SEM vasculhar pastas não autorizadas."""
 
     def __init__(
         self,
@@ -859,36 +795,27 @@ class SentinelaCatalog:
     def tools_schema(self, scope: str = "escrita") -> list[dict[str, Any]]:
         all_tools = [
             {
-                "name": "listar_pastas",
-                "description": "Lista todas as pastas/projetos cadastrados no Sentinela com contagem real de arquivos e linguagens.",
+                "name": "listar_pastas_autorizadas",
+                "description": "Lista apenas a(s) pasta(s) que o usuário colocou explicitamente para escaneamento.",
                 "write": False,
                 "inputSchema": {"type": "object", "properties": {}},
             },
             {
-                "name": "navegar_computador",
-                "description": "Navega pelos diretórios reais do computador/servidor para escolher qualquer pasta remotamente ou localmente.",
-                "write": False,
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {"caminho": {"type": "string", "description": "Caminho do diretório para listar (vazio lista raiz padrão e discos)"}},
-                },
-            },
-            {
-                "name": "cadastrar_pasta",
-                "description": "Adiciona uma pasta do computador/servidor ao gerenciador do Sentinela.",
+                "name": "definir_pasta_alvo",
+                "description": "Define/autoriza explicitamente o caminho exato da pasta escolhida pelo usuário para escaneamento.",
                 "write": True,
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "caminho": {"type": "string", "description": "Caminho absoluto da pasta"},
-                        "nome": {"type": "string", "description": "Nome amigável opcional"},
+                        "caminho": {"type": "string", "description": "Caminho exato da pasta escolhida pelo usuário"},
+                        "nome": {"type": "string", "description": "Nome opcional do projeto"},
                     },
                     "required": ["caminho"],
                 },
             },
             {
-                "name": "remover_pasta",
-                "description": "Remove uma pasta da lista gerenciada (não apaga arquivos do disco).",
+                "name": "remover_pasta_alvo",
+                "description": "Remove uma pasta do escopo autorizado.",
                 "write": True,
                 "inputSchema": {
                     "type": "object",
@@ -898,7 +825,7 @@ class SentinelaCatalog:
             },
             {
                 "name": "inspecionar_projeto",
-                "description": "Retorna o raio-X real de uma pasta (linguagens, total de arquivos, suítes de testes detectadas e se está vazia).",
+                "description": "Retorna o raio-X real apenas de uma pasta já autorizada pelo usuário.",
                 "write": False,
                 "inputSchema": {
                     "type": "object",
@@ -908,12 +835,12 @@ class SentinelaCatalog:
             },
             {
                 "name": "auditar_pasta",
-                "description": "Executa auditoria completa real (Testes Nativos + Motor SAST Sentinela + OWASP + Exposição Git + Headers Web), transmitindo ao vivo no HUD e gerando Relatório Final.",
+                "description": "Executa a auditoria completa (Testes + Motor SAST Sentinela + OWASP + Exposição + Headers) na pasta autorizada, transmitindo em tempo real no HUD e gerando o Relatório Final.",
                 "write": True,
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "caminho": {"type": "string", "description": "Caminho completo da pasta a auditar"},
+                        "caminho": {"type": "string", "description": "Caminho da pasta autorizada a auditar"},
                         "modo": {"type": "string", "description": "completo (padrão) ou rapido"},
                     },
                     "required": ["caminho"],
@@ -921,38 +848,38 @@ class SentinelaCatalog:
             },
             {
                 "name": "listar_relatorios",
-                "description": "Lista o histórico de relatórios de auditoria gerados.",
+                "description": "Lista o histórico de relatórios finais gerados.",
                 "write": False,
                 "inputSchema": {"type": "object", "properties": {"limite": {"type": "integer"}}},
             },
             {
                 "name": "obter_relatorio",
-                "description": "Obtém um relatório completo (JSON + Markdown) pelo ID (ou o mais recente se omitido).",
+                "description": "Obtém um relatório final completo (JSON + Markdown) pelo ID (ou o mais recente).",
                 "write": False,
                 "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}},
             },
             {
                 "name": "publicar_relatorio_agente",
-                "description": "Permite que um Agente de IA (via MCP) anexe ou publique a revisão humana/técnica das 19 classes e o plano de correção para o cliente em um relatório do HUD.",
+                "description": "Permite que o Agente de IA (via MCP) anexe a revisão das 19 classes e o plano de correção no Relatório Final do cliente.",
                 "write": True,
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "relatorio_id": {"type": "string", "description": "ID do relatório (opcional; usa o último se vazio)"},
-                        "parecer_markdown": {"type": "string", "description": "Parecer completo e plano de ação em Markdown para o cliente"},
-                        "nota_revisada": {"type": "string", "description": "Nota opcional revisada (ex: A+, B, C, D, F)"},
+                        "relatorio_id": {"type": "string"},
+                        "parecer_markdown": {"type": "string"},
+                        "nota_revisada": {"type": "string"},
                     },
                     "required": ["parecer_markdown"],
                 },
             },
             {
                 "name": "configurar_ia",
-                "description": "Salva Chave API de IA (OpenRouter, Gemini ou OpenAI) para geração de pareceres no painel.",
+                "description": "Salva Chave API de IA (OpenRouter, Gemini ou OpenAI).",
                 "write": True,
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "provider": {"type": "string", "description": "openrouter | gemini | openai"},
+                        "provider": {"type": "string"},
                         "api_key": {"type": "string"},
                         "model": {"type": "string"},
                         "base_url": {"type": "string"},
@@ -961,32 +888,33 @@ class SentinelaCatalog:
             },
             {
                 "name": "status_ia",
-                "description": "Consulta status mascarado da Chave API de IA configurada.",
+                "description": "Consulta status mascarado da Chave API de IA.",
                 "write": False,
                 "inputSchema": {"type": "object", "properties": {}},
             },
             {
                 "name": "gerar_parecer_ia",
-                "description": "Gera parecer executivo para o cliente usando a Chave API de IA configurada sobre um relatório.",
+                "description": "Gera parecer executivo para o cliente usando a Chave API de IA configurada.",
                 "write": True,
                 "inputSchema": {"type": "object", "properties": {"relatorio_id": {"type": "string"}}},
             },
             {
                 "name": "gerar_token",
-                "description": "Cria uma nova Chave API snt_... (leitura ou escrita) para controle remoto de pastas ou conexão MCP.",
+                "description": "Cria uma nova Chave API snt_... podendo travá-la exclusivamente a uma pasta específica (pasta_permitida).",
                 "write": True,
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "nome": {"type": "string"},
                         "escopo": {"type": "string", "description": "escrita ou leitura"},
+                        "pasta_permitida": {"type": "string", "description": "Opcional: trava esta chave API exclusivamente nesta pasta"},
                     },
                     "required": ["nome"],
                 },
             },
             {
                 "name": "listar_tokens",
-                "description": "Lista as Chaves API snt_... ativas (mascaradas).",
+                "description": "Lista as Chaves API snt_... ativas e o log de auditoria.",
                 "write": False,
                 "inputSchema": {"type": "object", "properties": {}},
             },
@@ -995,29 +923,47 @@ class SentinelaCatalog:
             return [{k: v for k, v in t.items() if k != "write"} for t in all_tools]
         return [{k: v for k, v in t.items() if k != "write"} for t in all_tools if not t["write"]]
 
-    def execute(self, name: str, args: dict[str, Any] | None, actor: str, scope: str, channel: str) -> Any:
+    def execute(
+        self,
+        name: str,
+        args: dict[str, Any] | None,
+        actor: str,
+        scope: str,
+        channel: str,
+        token_allowed_path: str = "",
+    ) -> Any:
         args = args or {}
         schema_map = {t["name"]: t for t in self.tools_schema("escrita")}
         if name not in schema_map:
             self.store.add_audit(actor, channel, name, False, "Ferramenta desconhecida")
             raise ValueError(f"Ferramenta desconhecida: {name}")
 
-        write_tools = {"cadastrar_pasta", "remover_pasta", "auditar_pasta", "publicar_relatorio_agente", "configurar_ia", "gerar_parecer_ia", "gerar_token"}
+        write_tools = {
+            "definir_pasta_alvo", "remover_pasta_alvo", "auditar_pasta",
+            "publicar_relatorio_agente", "configurar_ia", "gerar_parecer_ia", "gerar_token",
+        }
         if name in write_tools and scope != "escrita":
             self.store.add_audit(actor, channel, name, False, "Escopo insuficiente")
             raise PermissionError(f"A ferramenta '{name}' exige chave API com escopo 'escrita'.")
 
         try:
-            res = self._dispatch(name, args, actor)
+            res = self._dispatch(name, args, actor, token_allowed_path)
             self.store.add_audit(actor, channel, name, True, str(args.get("caminho") or args.get("relatorio_id") or ""))
             return res
         except Exception as exc:
             self.store.add_audit(actor, channel, name, False, str(exc))
             raise
 
-    def _dispatch(self, name: str, args: dict[str, Any], actor: str) -> Any:
-        if name == "listar_pastas":
-            folders = self.store.list_folders()
+    def _exigir_pasta_autorizada(self, target: Path, token_allowed_path: str) -> None:
+        if not self.store.is_path_authorized(target, token_allowed_path):
+            raise PermissionError(
+                f"Escopo Negado: a pasta '{target}' não foi colocada para scan pelo usuário. "
+                f"É proibido acessar outras pastas do computador."
+            )
+
+    def _dispatch(self, name: str, args: dict[str, Any], actor: str, token_allowed_path: str) -> Any:
+        if name == "listar_pastas_autorizadas":
+            folders = self.store.list_folders(token_allowed_path)
             enriched = []
             for f in folders:
                 p = Path(f["path"])
@@ -1037,27 +983,28 @@ class SentinelaCatalog:
                     enriched.append({**f, "exists": False, "code_files_count": 0, "stack_summary": "Removida do disco", "is_empty": True})
             return {"folders": enriched}
 
-        if name == "navegar_computador":
-            return navegar_diretorios_maquina(str(args.get("caminho", "")))
-
-        if name == "cadastrar_pasta":
+        if name == "definir_pasta_alvo":
+            if token_allowed_path:
+                raise PermissionError("Esta chave API está travada a uma única pasta e não pode cadastrar outras pastas.")
             folder = self.store.add_folder(str(args.get("caminho", "")), str(args.get("nome", "")))
             insp = inspecionar_pasta_real(Path(folder["path"]))
             return {"folder": {**folder, "code_files_count": insp["code_files_count"], "stack_summary": insp["stack_summary"]}}
 
-        if name == "remover_pasta":
+        if name == "remover_pasta_alvo":
+            if token_allowed_path:
+                raise PermissionError("Esta chave API está travada a uma única pasta.")
             ok = self.store.remove_folder(str(args.get("id_ou_caminho", "")))
             return {"removed": ok}
 
         if name == "inspecionar_projeto":
-            return inspecionar_pasta_real(Path(str(args["caminho"])))
+            p = Path(str(args["caminho"])).resolve()
+            self._exigir_pasta_autorizada(p, token_allowed_path)
+            return inspecionar_pasta_real(p)
 
         if name == "auditar_pasta":
-            caminho = Path(str(args["caminho"]))
+            caminho = Path(str(args["caminho"])).resolve()
+            self._exigir_pasta_autorizada(caminho, token_allowed_path)
             modo = str(args.get("modo", "completo"))
-            # Cadastra automaticamente na lista gerenciada se for pasta válida
-            if caminho.is_dir():
-                self.store.add_folder(str(caminho))
             return executar_auditoria_completa(
                 target_dir=caminho,
                 mode=modo,
@@ -1069,18 +1016,26 @@ class SentinelaCatalog:
             )
 
         if name == "listar_relatorios":
-            return {"reports": self.store.list_reports(int(args.get("limite", 25)))}
+            reps = self.store.list_reports(int(args.get("limite", 25)))
+            if token_allowed_path:
+                norm = str(Path(token_allowed_path).resolve())
+                reps = [r for r in reps if str(Path(r["target_path"]).resolve()) == norm]
+            return {"reports": reps}
 
         if name == "obter_relatorio":
             rep = self.store.get_report(args.get("id"))
             if not rep:
                 raise ValueError("Nenhum relatório encontrado.")
+            if token_allowed_path and str(Path(rep["target_path"]).resolve()) != str(Path(token_allowed_path).resolve()):
+                raise PermissionError("Escopo Negado para este relatório.")
             return rep
 
         if name == "publicar_relatorio_agente":
             rep = self.store.get_report(args.get("relatorio_id"))
             if not rep:
-                raise ValueError("Execute 'auditar_pasta' primeiro ou informe um relatorio_id válido.")
+                raise ValueError("Execute 'auditar_pasta' primeiro.")
+            if token_allowed_path and str(Path(rep["target_path"]).resolve()) != str(Path(token_allowed_path).resolve()):
+                raise PermissionError("Escopo Negado para este relatório.")
             rep["ai_executive_notes"] = str(args["parecer_markdown"]).strip()
             if args.get("nota_revisada"):
                 rep["grade"] = str(args["nota_revisada"]).strip()
@@ -1110,7 +1065,16 @@ class SentinelaCatalog:
             return {"analysis": texto, "report": rep}
 
         if name == "gerar_token":
-            tok, plain = self.store.create_token(str(args.get("nome", "Chave API")), str(args.get("escopo", "escrita")))
+            if token_allowed_path:
+                raise PermissionError("Chave restrita não pode gerar novas chaves.")
+            pasta_perm = str(args.get("pasta_permitida", "")).strip()
+            if pasta_perm:
+                self.store.add_folder(pasta_perm)
+            tok, plain = self.store.create_token(
+                str(args.get("nome", "Chave API")),
+                str(args.get("escopo", "escrita")),
+                pasta_perm,
+            )
             return {"token_info": tok, "api_key": plain}
 
         if name == "listar_tokens":

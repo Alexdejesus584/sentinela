@@ -1,40 +1,49 @@
-# Instruções para Agentes de IA — Ecossistema Motor Sentinela
+# Instruções Obrigatórias para Agentes de IA — Ecossistema Motor Sentinela
 
-Este repositório contém o **Motor Sentinela (`sentinela`)** — plataforma CLI modular de auditoria defensiva criada por Alex de Jesus, reunindo análise estática SAST com regras próprias evolutivas, ferramentas plugáveis de segurança e skills para agentes.
+Este repositório fornece o **Motor Sentinela (`sentinela`)** — plataforma modular de auditoria defensiva criada por Alex de Jesus, com **Interface Gráfica Cyber Defense HUD ao vivo**, **Servidor MCP integrado (`/mcp` HTTP e `sentinela mcp` stdio)**, regras SAST customizadas e geração de **Relatório Final para o cliente**.
 
-## 1. Instalação Automática pelo Agente
+---
 
-Todo agente que for auditar um código ou repositório deve primeiro verificar se o comando `sentinela` já está instalado:
+## 1. Regra Absoluta de Escopo e Privacidade
 
+- **PROIBIDO vasculhar ou listar pastas do computador.**
+- O Sentinela e qualquer agente conectado a ele **só podem operar exatamente na pasta que o usuário informou/escolheu para escaneamento**.
+
+---
+
+## 2. Instalação Local (Sem Executável Avulso Bloqueado pelo Windows)
+
+Verifique se o motor já está instalado:
 ```bash
 sentinela --version
+# ou via módulo Python direto:
+python -m sentinela --version
 ```
 
-Se não estiver instalado na máquina atual, o agente **DEVE instalá-lo imediatamente**:
+Se não estiver instalado na máquina atual, instale via gerenciador oficial Python (`uv` ou `pipx`), que cria os wrappers autenticados no ambiente Python local sem gerar `.exe` avulso bloqueado pelo SmartScreen/Defender:
 
 ```bash
 uv tool install git+https://github.com/Alexdejesus584/sentinela.git
-# ou: pipx install git+https://github.com/Alexdejesus584/sentinela.git
+# alternativa:
+pipx install git+https://github.com/Alexdejesus584/sentinela.git
 ```
 
-## 2. Uso do Motor `sentinela`
+---
 
-Use sempre o executável **`sentinela`**:
+## 3. Como os Agentes DEVEM Rodar a Interface Gráfica + Servidor MCP Localmente
 
-```bash
-# Pipeline completo (Motor SAST + todos os módulos de segurança em src/sentinela/tools/)
-sentinela auditar "<caminho-da-pasta>" --completo
+Todo agente deve saber que o Sentinela possui **Interface Gráfica em Tempo Real + Servidor MCP HTTP** na mesma porta local (padrão `127.0.0.1:8787`, ou qualquer porta livre definida com `--porta <PORTA>`):
 
-# Ou scan SAST direto (aceita --config=..., --severity, --json, -o, --apenas-custom)
-sentinela scan "<caminho-da-pasta>"
-```
+1. **Subir o Painel HUD + Servidor MCP local apontando apenas para a pasta escolhida pelo usuário:**
+   ```bash
+   sentinela painel "<caminho-exato-da-pasta-do-usuario>" --porta 8787 --sem-abrir
+   ```
+   *(Se a porta `8787` estiver ocupada, passe `--porta 8788` ou outra porta livre e use essa mesma porta nas chamadas abaixo.)*
 
-## 3. Pontos de Extensão (Para implantar novas ferramentas, regras e skills)
+2. **Ler a Chave API local (`snt_...`)** gerada em `~/.sentinela/local_admin_key.txt` (ou informada pelo usuário).
 
-- **Novas Regras SAST:** adicione arquivos `.yaml` em `src/sentinela/rules/` e valide com `sentinela validar`.
-- **Novas Ferramentas CLI:** adicione módulos `.py` em `src/sentinela/tools/` implementando `TOOL_META` e `executar(alvo, opcoes)` — o registro é automático em `sentinela ferramentas` e `sentinela auditar`.
-- **Novas Skills:** adicione pastas em `skills/<nome>/SKILL.md` — listadas via `sentinela skills`.
+3. **Disparar a auditoria pelo MCP HTTP (`POST http://127.0.0.1:8787/mcp`)** com `Authorization: Bearer <chave_snt>`:
+   - Ferramenta `auditar_pasta` (`{"caminho": "<pasta-do-usuario>", "modo": "completo"}`): executa os testes nativos da stack + Regras Sentinela + OWASP + Exposição Git + Headers Web **mostrando tudo ao vivo arquivo por arquivo na interface gráfica do navegador (`http://127.0.0.1:8787`)**!
+   - Em seguida, o agente faz a leitura manual das classes lógicas (`sentinela checklist` — 19 classes) e chama a ferramenta MCP **`publicar_relatorio_agente`** (`{"parecer_markdown": "...", "nota_revisada": "..."}`) para gravar o **Relatório Final revisado** direto na aba **Relatório** do HUD (pronto para o usuário imprimir em PDF ou baixar em Markdown/JSON para o cliente!).
 
-## 4. Auditoria Completa (Ferramenta + Leitura das 19 Classes)
-
-Após rodar `sentinela auditar`, consulte `sentinela checklist` e execute obrigatoriamente a revisão manual das classes lógicas (IDOR/BOLA, bypass de rate-limit em rotas-irmãs, pré-tomada de conta método C1, lógica de negócio, race conditions e estado/sessão), entregando causa-raiz (`arquivo:linha`) e correção defensiva.
+4. **Abrir `http://127.0.0.1:8787` (ou a porta escolhida)** no navegador para o usuário acompanhar a execução em tempo real e visualizar o Relatório Final.

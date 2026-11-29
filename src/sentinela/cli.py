@@ -446,7 +446,7 @@ def _cmd_painel(args: list[str]) -> int:
             target = arg
         i += 1
 
-    target_path = Path(target or ".").resolve()
+    target_path = Path(target).resolve() if target else None
     return iniciar_painel(
         default_target=target_path,
         port=port,

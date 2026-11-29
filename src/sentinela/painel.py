@@ -1,11 +1,8 @@
 """
-Servidor Central Gráfico & MCP do Motor Sentinela (Cyber Defense HUD v2 — 100% Dados Reais).
-Integra:
-- Interface Cyber Defense HUD fiel ao Sentinela AI, 100% dinâmica conforme a stack real da pasta
-- Visibilidade em tempo real do arquivo/módulo em execução via Barramento SSE Global (/api/events)
-- Relatório Final Completo (Técnico + Executivo para Cliente, com impressão PDF, Markdown e Parecer IA)
-- Gerenciador e Explorador Remoto/Local de Pastas protegido por Chave API (Bearer snt_...)
-- Porta MCP HTTP (POST /mcp JSON-RPC 2.0) + Porta REST (POST /api/<ferramenta>)
+Servidor Central Gráfico & MCP do Motor Sentinela (Cyber Defense HUD — Escopo Estrito na Pasta Escolhida).
+- PROIBIDO vasculhar pastas do computador: opera exclusivamente na pasta que o usuário colocar para scan.
+- Visibilidade real arquivo por arquivo em tempo real (SSE) + Relatório Final (PDF/Impressão, Markdown, JSON e IA).
+- Chaves API (snt_... com opção de travar em uma única pasta + Chave IA OpenRouter/Gemini/OpenAI) + Servidor MCP (/mcp).
 """
 
 from __future__ import annotations
@@ -19,10 +16,10 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from sentinela import __version__
-from sentinela.engine_core import LiveEventBus, SentinelaCatalog, inspecionar_pasta_real
+from sentinela.engine_core import LiveEventBus, SentinelaCatalog
 from sentinela.storage_state import SentinelaStore
 from sentinela.tools import descobrir_ferramentas
 
@@ -48,8 +45,7 @@ CLASSES_19 = [
     (19, "Exposição, CSP & Headers Web", "Módulos", "Content-Security-Policy, Cache-Control: no-store, rel=noopener noreferrer."),
 ]
 
-
-HUD_V2_HTML = r"""<!doctype html>
+HUD_SCOPED_HTML = r"""<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -80,54 +76,36 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);fon
 .hud svg{display:block}
 .hidden{display:none!important}
 
-/* Panel */
 .panel{position:relative;background:linear-gradient(180deg,var(--panel-2),var(--panel));border:1px solid var(--line);border-radius:6px;
   box-shadow:0 0 18px rgba(31,213,255,.16),inset 0 0 32px rgba(31,213,255,.06);padding:16px 20px;min-width:0}
 .panel::before,.panel::after{content:"";position:absolute;width:20px;height:20px;pointer-events:none}
 .panel::before{top:-2px;left:-2px;border-top:3px solid var(--cyan);border-left:3px solid var(--cyan);border-top-left-radius:6px}
 .panel::after{bottom:-2px;right:-2px;border-bottom:3px solid var(--cyan);border-right:3px solid var(--cyan);border-bottom-right-radius:6px}
 .panel--green{border-color:rgba(34,230,123,.45);box-shadow:0 0 18px rgba(34,230,123,.14),inset 0 0 32px rgba(34,230,123,.05)}
-.panel--warn{border-color:rgba(255,201,40,.55)}
 .panel-title{display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:21px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--text)}
 .badge{margin-left:4px;padding:2px 10px;border:1.5px solid var(--cyan);border-radius:999px;color:var(--cyan-2);font-size:13px;font-weight:700}
 
 /* Header */
-.top{grid-column:1/-1;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:16px}
+.top{grid-column:1/-1;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:14px}
 .brand{display:flex;align-items:center;gap:14px}
-.brand h1{margin:0;font-size:42px;line-height:1;font-weight:700;letter-spacing:1px}
+.brand h1{margin:0;font-size:40px;line-height:1;font-weight:700;letter-spacing:1px}
 .brand h1 span{color:var(--cyan);text-shadow:0 0 14px rgba(31,213,255,.6)}
-.brand p{margin:4px 0 0;font-size:17px;color:var(--cyan-2);letter-spacing:.6px}
-.status-pill{justify-self:center;display:flex;align-items:center;gap:16px;padding:10px 40px;border:1.5px solid var(--line);
-  clip-path:polygon(26px 0,calc(100% - 26px) 0,100% 50%,calc(100% - 26px) 100%,26px 100%,0 50%);
-  background:linear-gradient(180deg,rgba(6,30,44,.9),rgba(3,14,22,.9));min-width:420px}
-.status-pill strong{display:block;font-size:21px;color:var(--cyan-2);letter-spacing:.5px;line-height:1.1}
-.status-pill small{font-size:15px;color:var(--text);display:block;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.status-pill.is-ok strong{color:var(--green)}
-.status-pill.is-warn strong{color:var(--yellow)}
-.status-pill.is-err strong{color:var(--red)}
+.brand p{margin:4px 0 0;font-size:16px;color:var(--cyan-2);letter-spacing:.6px}
 
-.top-right{display:flex;gap:10px;align-items:center;position:relative}
-.chip{display:flex;align-items:center;gap:10px;height:46px;padding:0 15px;background:var(--panel);border:1px solid var(--line);border-radius:6px;
-  color:var(--text);font:700 17px var(--font);white-space:nowrap}
+.target-bar{display:flex;gap:8px;align-items:center;background:rgba(3,15,24,.88);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+.target-input{flex:1;min-width:260px;height:36px;padding:0 12px;background:rgba(1,8,14,.95);border:1px solid var(--line-soft);border-radius:4px;color:var(--text);font:600 16px ui-monospace,Consolas,monospace;outline:none}
+.target-input:focus{border-color:var(--cyan)}
+
+.top-right{display:flex;gap:8px;align-items:center}
+.chip{display:flex;align-items:center;gap:8px;height:46px;padding:0 15px;background:var(--panel);border:1px solid var(--line);border-radius:6px;
+  color:var(--text);font:700 16px var(--font);white-space:nowrap}
 button.chip{cursor:pointer;transition:all .15s}
 button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rgba(31,213,255,.28)}
-.chip--domain{min-width:290px;max-width:350px}
-.chip--domain span{overflow:hidden;text-overflow:ellipsis}
-.chip--domain .caret{margin-left:auto}
 .chip--run{border-color:var(--green);background:linear-gradient(180deg,rgba(34,230,123,.32),rgba(34,230,123,.10));color:var(--green);text-transform:uppercase}
 .chip--run:disabled{opacity:.5;cursor:not-allowed}
 .chip--conn.is-off{border-color:var(--orange);color:var(--orange)}
 
-.domain-wrap{position:relative}
-.domain-menu{position:absolute;top:calc(100% + 6px);left:0;min-width:380px;z-index:90;background:rgba(4,18,29,.98);border:1px solid var(--cyan);
-  border-radius:6px;box-shadow:0 12px 32px rgba(0,0,0,.85);padding:6px;display:grid;gap:4px;max-height:420px;overflow-y:auto}
-.domain-menu button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:9px 12px;border:1px solid transparent;border-radius:4px;
-  background:transparent;color:var(--text);font:600 16px var(--font);cursor:pointer;text-align:left}
-.domain-menu button:hover{background:rgba(31,213,255,.12);border-color:rgba(31,213,255,.35)}
-.domain-menu button.active{background:rgba(31,213,255,.22);border-color:var(--cyan);color:var(--cyan-2)}
-.domain-menu small{font-size:13px;color:var(--muted)}
-
-/* Barra de Execução Ao Vivo (Visibilidade Total!) */
+/* Live Progress Bar */
 .live-bar{
   grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:16px;
   padding:10px 18px;background:rgba(4,20,34,.92);border:1px solid var(--line);border-radius:6px;
@@ -163,7 +141,7 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
 .list li{display:flex;align-items:center;gap:10px;font-size:17px;padding:4px 0;border-bottom:1px solid rgba(31,213,255,.07)}
 .list time{margin-left:auto;color:var(--cyan-2);font-size:14px;font-weight:700}
 .dot{width:11px;height:11px;border-radius:50%;flex:none;background:currentColor;box-shadow:0 0 8px currentColor}
-.c-red{color:var(--red)}.c-green{color:var(--green)}.c-blue{color:var(--cyan)}.c-yellow{color:var(--yellow)}.c-orange{color:var(--orange)}
+.c-red{color:var(--red)}.c-green{color:var(--green)}.c-blue{color:var(--cyan)}.c-yellow{color:var(--yellow)}
 .list .lbl{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Hero */
@@ -176,7 +154,6 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
 .fx-a{animation:spin 14s linear infinite}
 .fx-b{animation:spin 30s linear infinite reverse}
 .fx-c{animation:spin 22s linear infinite}
-.fx-d{animation:spin 9s linear infinite reverse}
 .fx-sweep{animation:spin 5s linear infinite}
 .hero.is-scanning .fx-sweep{animation-duration:1.3s}
 .hero.is-scanning .fx-a{animation-duration:3.2s}
@@ -197,7 +174,6 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
 .banner.is-err{border-color:var(--red);background:linear-gradient(180deg,rgba(44,8,8,.96),rgba(18,2,2,.96))}
 .banner.is-err strong{color:var(--red)}
 
-/* Console SSE */
 .console-hud{
   height:230px;overflow-y:auto;padding:12px 14px;border-radius:6px;
   background:rgba(1,8,14,.94);border:1px solid var(--line-soft);
@@ -209,7 +185,6 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
 .log-ln.err{color:var(--red)}
 .log-ln.warn{color:var(--yellow)}
 
-/* Forms, Buttons, Tables */
 .view-stack{display:grid;gap:14px}
 .hud-form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
 .hud-field{display:flex;flex-direction:column;gap:4px;min-width:160px}
@@ -240,28 +215,17 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
 .kpi-card{padding:12px 16px;border:1px solid var(--line-soft);border-radius:6px;background:rgba(3,15,24,.7)}
 .kpi-card small{display:block;font-size:13px;text-transform:uppercase;color:var(--muted)}
 .kpi-card strong{font-size:34px;line-height:1.1;color:var(--cyan)}
-
 .code-box{margin:10px 0 0;padding:14px;background:rgba(1,8,14,.95);border:1px solid var(--line-soft);border-radius:6px;color:#bff2ff;font:500 13.5px/1.5 ui-monospace,Consolas,monospace;overflow-x:auto;white-space:pre-wrap}
 .secret-box{margin-top:12px;padding:12px 16px;background:rgba(34,230,123,.12);border:1.5px solid var(--green);border-radius:6px;font-family:ui-monospace,Consolas,monospace;font-size:14px;color:var(--text);word-break:break-all;display:none}
+.about-p{margin:0 0 10px;font-size:17px;line-height:1.5;color:var(--muted)}
 
-/* Folder Explorer Grid */
-.dir-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;margin-top:12px;max-height:380px;overflow-y:auto;padding-right:4px}
-.dir-card{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:rgba(2,10,18,.88);border:1px solid var(--line-soft);border-radius:6px}
-.dir-card:hover{border-color:var(--cyan)}
-.dir-name{font-weight:700;font-size:16px;cursor:pointer;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.dir-name:hover{color:var(--cyan)}
-
-/* Modal */
 .modal-backdrop{position:fixed;inset:0;z-index:200;background:rgba(2,6,11,.84);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px}
 .modal-card{width:min(580px,100%)}
-
-/* Footer */
 .foot{grid-column:1/-1;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:14px}
 .toast{position:fixed;right:20px;bottom:20px;z-index:240;padding:12px 18px;border-radius:6px;border:1px solid var(--cyan);background:rgba(4,20,32,.96);color:var(--text);font:600 16px var(--font);display:none}
 .toast.is-ok{border-color:var(--green);color:var(--green)}
 .toast.is-err{border-color:var(--red);color:var(--red)}
 
-/* Impressão Limpa de Relatório para Enviar ao Cliente (PDF) */
 @media print {
   body{background:#fff!important;color:#111!important;font-family:Segoe UI,Arial,sans-serif}
   .hud{background:#fff!important;padding:0!important}
@@ -278,54 +242,43 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
 <div class="hud">
 <div class="hud-wrap">
 
-  <!-- ===== HEADER ===== -->
+  <!-- ===== HEADER: CAMPO DIRETO DA PASTA ESCOLHIDA PELO USUÁRIO (SEM VASCULHAR PC!) ===== -->
   <header class="top">
     <div class="brand">
-      <svg width="68" height="74" viewBox="0 0 76 84"><defs><filter id="lgGlow"><feGaussianBlur stdDeviation="2.5" result="b"></feGaussianBlur><feMerge><feMergeNode in="b"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge></filter></defs><g filter="url(#lgGlow)" fill="none" stroke="#1fd5ff" stroke-width="4"><path d="M38 4 L70 16 V40 C70 60 56 74 38 80 C20 74 6 60 6 40 V16 Z"></path></g><rect x="25" y="38" width="26" height="22" rx="3" fill="#1fd5ff"></rect><path d="M30 38 V31 a8 8 0 0 1 16 0 V38" fill="none" stroke="#1fd5ff" stroke-width="4"></path><circle cx="38" cy="47" r="3" fill="#02060b"></circle><rect x="36.5" y="48" width="3" height="7" fill="#02060b"></rect></svg>
+      <svg width="64" height="70" viewBox="0 0 76 84"><defs><filter id="lgGlow"><feGaussianBlur stdDeviation="2.5" result="b"></feGaussianBlur><feMerge><feMergeNode in="b"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge></filter></defs><g filter="url(#lgGlow)" fill="none" stroke="#1fd5ff" stroke-width="4"><path d="M38 4 L70 16 V40 C70 60 56 74 38 80 C20 74 6 60 6 40 V16 Z"></path></g><rect x="25" y="38" width="26" height="22" rx="3" fill="#1fd5ff"></rect><path d="M30 38 V31 a8 8 0 0 1 16 0 V38" fill="none" stroke="#1fd5ff" stroke-width="4"></path><circle cx="38" cy="47" r="3" fill="#02060b"></circle><rect x="36.5" y="48" width="3" height="7" fill="#02060b"></rect></svg>
       <div>
         <h1>SENTINELA <span>AI</span></h1>
-        <p id="brandSubtitle">MOTOR SAST • GERENCIADOR DE PASTAS • SERVIDOR MCP</p>
+        <p>ESCOPO ISOLADO • MOTOR SAST • MCP SERVER</p>
       </div>
     </div>
 
-    <div class="status-pill" id="hdrStatusPill">
-      <span class="dot c-blue pulse" id="hdrStatusDot" style="width:16px;height:16px"></span>
-      <div>
-        <strong id="hdrStatusTitle">SELECIONE UMA PASTA</strong>
-        <small id="hdrStatusSub">Pronto para inspecionar arquivos reais e gerar relatório</small>
-      </div>
+    <div class="target-bar" title="Informe apenas a pasta que você deseja escanear (o Sentinela nunca vasculha outras pastas)">
+      <span style="color:var(--cyan-2);font-weight:700;padding-left:4px">🎯 PASTA ALVO:</span>
+      <input type="text" id="targetPathInput" class="target-input" placeholder="Cole aqui o caminho exato da pasta para escanear...">
+      <button type="button" class="hud-btn hud-btn--ghost hud-btn--sm" id="btnApplyTarget">Definir Pasta</button>
     </div>
 
     <div class="top-right">
-      <div class="domain-wrap">
-        <button class="chip chip--domain" id="domainBtn" type="button">
-          <span>📁</span>
-          <span id="domainLabel">Carregando pastas...</span>
-          <span class="caret">▼</span>
-        </button>
-        <div class="domain-menu hidden" id="domainMenu"></div>
-      </div>
-
       <select class="hud-select" id="scanModeSelect" style="height:46px">
         <option value="completo">Completo (Sentinela + OWASP + Secrets)</option>
         <option value="rapido">Rápido (Apenas Regras Sentinela)</option>
       </select>
 
       <button class="chip chip--run" id="btnRunAudit" type="button">
-        ▶ Auditar Pasta Agora
+        ▶ Escanear Pasta
       </button>
 
-      <button class="chip chip--conn" id="connBtn" type="button" title="Gerenciar Chave API de Acesso e MCP">
-        🔑 <span id="connLabel">API Conectada</span>
+      <button class="chip chip--conn" id="connBtn" type="button">
+        🔑 <span id="connLabel">Chave API</span>
       </button>
     </div>
   </header>
 
-  <!-- ===== BARRA VISÍVEL DE ATIVIDADE EM TEMPO REAL ===== -->
+  <!-- ===== BARRA VISÍVEL DE EXECUÇÃO EM TEMPO REAL ===== -->
   <div class="live-bar">
     <div class="live-bar-left">
       <span class="tag tag--info" id="liveActionBadge">AGUARDANDO</span>
-      <span class="live-file" id="liveFileText">Clique em "▶ Auditar Pasta Agora" ou dispare pelo MCP para acompanhar cada arquivo aqui em tempo real.</span>
+      <span class="live-file" id="liveFileText">Defina a pasta alvo acima e clique em "▶ Escanear Pasta" (ou acione via MCP).</span>
     </div>
     <div class="live-prog-wrap"><div class="live-prog-fill" id="liveProgFill"></div></div>
     <div class="live-timer" id="liveTimer">00.0s</div>
@@ -342,9 +295,9 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#d6ecf7" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
       Relatório
     </a>
-    <a href="#pastas" data-tab="folders">
-      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#d6ecf7" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-      Pastas PC
+    <a href="#escopo" data-tab="scope">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#d6ecf7" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+      Escopo
     </a>
     <a href="#config" data-tab="config">
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#d6ecf7" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
@@ -367,20 +320,20 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
     <div id="tab-live" class="main">
       <section class="row-top">
 
-        <!-- Card Esquerdo: Vulnerabilidades Reais Encontradas -->
+        <!-- Card Esquerdo: Vulnerabilidades Reais -->
         <article class="panel">
-          <h2 class="panel-title">Vulnerabilidades &amp; Alertas <span class="badge" id="cardModeBadge">REAL</span></h2>
+          <h2 class="panel-title">Vulnerabilidades &amp; Alertas <span class="badge">PASTA ATUAL</span></h2>
           <div class="kpi">
             <span class="big big--cyan" id="hudFindingsCount">—</span>
             <span class="tag tag--info" id="hudGradeBadge">NOTA: —</span>
           </div>
-          <div class="sub" id="hudScanStatsSub">Nenhuma auditoria executada nesta pasta ainda</div>
+          <div class="sub" id="hudScanStatsSub">Aguardando execução na pasta escolhida</div>
           <ul class="list" id="hudSeverityBreakdown" style="margin-top:14px;border-top:1px solid var(--line-soft);padding-top:10px">
-            <li><span class="dot c-blue"></span><span class="lbl">Selecione a pasta e clique em Auditar</span><time>—</time></li>
+            <li><span class="dot c-blue"></span><span class="lbl">Clique em Escanear Pasta para gerar diagnóstico</span><time>—</time></li>
           </ul>
         </article>
 
-        <!-- Hero Central + Botão Direto para o Relatório Final -->
+        <!-- Hero Central + Acesso Rápido ao Relatório Final -->
         <div class="hero" id="heroBox">
           <img class="hero-img" src="/assets/hero.webp" alt="Sentinela AI">
           <svg class="hero-fx" viewBox="0 0 580 364" preserveAspectRatio="xMidYMax meet">
@@ -397,58 +350,55 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
             </g>
           </svg>
           <div class="banner" id="heroBanner">
-            <strong id="heroBannerTitle">PRONTO PARA AUDITAR</strong>
-            <small id="heroBannerSub">Inspecione os arquivos reais da pasta selecionada</small>
+            <strong id="heroBannerTitle">ESCOPO ISOLADO ATIVO</strong>
+            <small id="heroBannerSub">Opera estritamente na pasta que você informar</small>
           </div>
           <button type="button" class="hud-btn hud-btn--ok hidden" id="btnOpenReportHero" style="position:relative;z-index:3">
-            📄 Abrir Relatório Final Completo →
+            📄 Abrir Relatório Final do Cliente →
           </button>
         </div>
 
-        <!-- Coluna Direita: Raio-X Real da Pasta + Servidor MCP -->
+        <!-- Coluna Direita: Raio-X Real da Pasta Escolhida + MCP -->
         <div class="stack">
           <article class="panel">
-            <h2 class="panel-title">Raio-X Real da Pasta Selecionada</h2>
+            <h2 class="panel-title">Raio-X da Pasta Escolhida</h2>
             <div class="kpi" style="justify-content:space-between">
               <span class="big big--cyan" id="hudRealFilesCount">0</span>
               <span class="tag tag--info" id="hudGitBadge">GIT: —</span>
             </div>
-            <div class="sub" id="hudRealStackText" style="margin-top:4px;color:var(--cyan-2)">Verificando arquivos no disco...</div>
+            <div class="sub" id="hudRealStackText" style="margin-top:4px;color:var(--cyan-2)">Nenhuma pasta selecionada</div>
             <ul class="list" id="hudRealTestsInfo" style="margin-top:10px;border-top:1px solid var(--line-soft);padding-top:8px"></ul>
           </article>
 
-          <article class="panel" style="cursor:pointer" id="mcpStatusCard" title="Ir para Chaves API & MCP">
-            <h2 class="panel-title" style="margin-bottom:6px">Servidor MCP &amp; Chaves API</h2>
+          <article class="panel" style="cursor:pointer" id="mcpStatusCard">
+            <h2 class="panel-title" style="margin-bottom:6px">Integração MCP &amp; API Key</h2>
             <ul class="list">
-              <li><span class="dot c-green"></span><span class="lbl">Porta MCP HTTP (<code>POST /mcp</code>)</span><time>ONLINE</time></li>
-              <li><span class="dot c-green"></span><span class="lbl">Porta MCP Stdio (<code>sentinela mcp</code>)</span><time>PRONTO</time></li>
-              <li><span class="dot c-blue" id="aiDotHud"></span><span class="lbl">Chave API IA Externa</span><time id="aiStatusHud">—</time></li>
+              <li><span class="dot c-green"></span><span class="lbl">MCP HTTP (<code>POST /mcp</code>)</span><time>ONLINE</time></li>
+              <li><span class="dot c-green"></span><span class="lbl">Proteção de Escopo (Sem Vasculhar PC)</span><time>ATIVA</time></li>
+              <li><span class="dot c-blue" id="aiDotHud"></span><span class="lbl">Chave API IA p/ Relatório</span><time id="aiStatusHud">—</time></li>
             </ul>
           </article>
         </div>
       </section>
 
       <section class="row-bottom">
-        <!-- Etapas Dinâmicas (adaptadas à stack do projeto!) -->
         <article class="panel">
-          <h2 class="panel-title" style="font-size:19px">Etapas da Auditoria (Dinâmicas)</h2>
+          <h2 class="panel-title" style="font-size:19px">Etapas Reais da Auditoria</h2>
           <ul class="list" id="dynamicStagesList">
-            <li><span class="dot c-blue"></span><span class="lbl">As etapas se adaptam à linguagem da pasta</span><time>—</time></li>
+            <li><span class="dot c-blue"></span><span class="lbl">Adaptadas automaticamente à linguagem da pasta</span><time>—</time></li>
           </ul>
         </article>
 
-        <!-- Achados Reais Ao Vivo (ZERO texto fixo!) -->
-        <article class="panel" id="liveFindingsPanel">
-          <h2 class="panel-title" style="font-size:19px">Achados Reais Desta Execução</h2>
+        <article class="panel">
+          <h2 class="panel-title" style="font-size:19px">Achados em Tempo Real</h2>
           <ul class="list" id="liveFindingsList">
-            <li><span class="dot c-blue"></span><span class="lbl">Nenhum scan rodado ainda nesta sessão.</span></li>
+            <li><span class="dot c-blue"></span><span class="lbl">Aguardando início do scan...</span></li>
           </ul>
         </article>
 
-        <!-- Console de Execução Passo a Passo -->
         <article class="panel">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <h2 class="panel-title" style="font-size:19px;margin:0">Log de Execução Ao Vivo (Arquivo por Arquivo)</h2>
+            <h2 class="panel-title" style="font-size:19px;margin:0">Execução Passo a Passo Ao Vivo</h2>
             <button class="hud-btn hud-btn--ghost hud-btn--sm" type="button" id="btnClearLog">Limpar</button>
           </div>
           <div class="console-hud" id="consoleHud"></div>
@@ -456,13 +406,13 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
       </section>
     </div>
 
-    <!-- ==================== ABA 2: RELATÓRIO FINAL (CLIENTE & TÉCNICO) ==================== -->
+    <!-- ==================== ABA 2: RELATÓRIO FINAL (PRONTO PARA O CLIENTE) ==================== -->
     <div id="tab-report" class="view-stack hidden">
       <article class="panel no-print">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
           <div class="hud-form">
             <div class="hud-field">
-              <label>Histórico de Relatórios Salvos</label>
+              <label>Relatórios Gerados</label>
               <select class="hud-select" id="reportHistorySelect" style="min-width:340px"></select>
             </div>
             <button class="hud-btn hud-btn--ok" type="button" id="btnGenerateAiReport">✨ Gerar Parecer Executivo c/ Chave API IA</button>
@@ -476,44 +426,33 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
       </article>
 
       <div id="reportRenderArea" class="view-stack">
-        <article class="panel"><p class="empty-row">Execute uma auditoria em qualquer pasta (ou via MCP) para gerar o Relatório Final aqui.</p></article>
+        <article class="panel"><p class="empty-row">Execute o scan na pasta escolhida para visualizar e exportar o Relatório Final aqui.</p></article>
       </div>
     </div>
 
-    <!-- ==================== ABA 3: GERENCIADOR & EXPLORADOR DE PASTAS DO PC ==================== -->
-    <div id="tab-folders" class="view-stack hidden">
+    <!-- ==================== ABA 3: ESCOPO AUTORIZADO PELO USUÁRIO (SEM EXPLORADOR DO PC!) ==================== -->
+    <div id="tab-scope" class="view-stack hidden">
       <article class="panel panel--green">
-        <h2 class="panel-title">Adicionar / Gerenciar Pasta por Caminho Direto (Remoto ou Local via API Key)</h2>
+        <h2 class="panel-title">🔒 Escopo Isolado — Colocar Pasta para Scanner</h2>
+        <p class="about-p">O Motor Sentinela <strong>nunca vasculha pastas do computador</strong>. Tanto o painel quanto agentes via MCP/API Key só conseguem escanear exatamente a pasta que você informar abaixo:</p>
         <div class="hud-form">
-          <div class="hud-field" style="flex:1;min-width:320px">
-            <label>Caminho Completo da Pasta no Computador/Servidor</label>
-            <input class="hud-input" id="newFolderPath" placeholder="Ex: C:\AREA-DE CODAR\MeuProjeto ou /var/www/html">
+          <div class="hud-field" style="flex:1;min-width:340px">
+            <label>Caminho Exato da Pasta Escolhida</label>
+            <input class="hud-input" id="newFolderPath" placeholder="Cole aqui o caminho exato da pasta do cliente/projeto...">
           </div>
           <div class="hud-field">
-            <label>Nome Amigável (opcional)</label>
-            <input class="hud-input" id="newFolderName" placeholder="Ex: Sistema Cliente X">
+            <label>Nome do Projeto (opcional)</label>
+            <input class="hud-input" id="newFolderName" placeholder="Ex: Sistema Cliente">
           </div>
-          <button class="hud-btn hud-btn--ok" type="button" id="btnAddFolder">➕ Cadastrar Pasta</button>
-          <button class="hud-btn" type="button" id="btnAddAndAudit">▶ Cadastrar e Já Auditar</button>
+          <button class="hud-btn hud-btn--ok" type="button" id="btnAddAndAudit">▶ Definir e Escanear Agora</button>
         </div>
       </article>
 
       <article class="panel">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-          <h2 class="panel-title" style="margin:0">Explorador de Diretórios da Máquina: <code id="explorerCurrPath" style="font-size:15px;color:var(--cyan-2)">...</code></h2>
-          <div class="hud-form" id="explorerDrivesBar">
-            <button class="hud-btn hud-btn--ghost hud-btn--sm" type="button" id="btnExplorerUp">⬆ Pasta Acima</button>
-            <button class="hud-btn hud-btn--ok hud-btn--sm" type="button" id="btnAuditExplorerCurr">▶ Auditar Pasta Atual</button>
-          </div>
-        </div>
-        <div class="dir-grid" id="explorerGrid"></div>
-      </article>
-
-      <article class="panel">
-        <h2 class="panel-title">Pastas Cadastradas no Sentinela (Contagem Real de Código)</h2>
+        <h2 class="panel-title">Pastas Autorizadas por Você Neste Escopo</h2>
         <div class="table-wrap">
           <table class="hud-table">
-            <thead><tr><th>Projeto</th><th>Caminho</th><th>Arquivos de Código</th><th>Stack Real Detectada</th><th>Ações</th></tr></thead>
+            <thead><tr><th>Projeto</th><th>Caminho Autorizado</th><th>Arquivos de Código</th><th>Stack Detectada</th><th>Ações</th></tr></thead>
             <tbody id="tblManagedFolders"></tbody>
           </table>
         </div>
@@ -523,8 +462,8 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
     <!-- ==================== ABA 4: CHAVES API & SERVIDOR MCP ==================== -->
     <div id="tab-config" class="view-stack hidden">
       <article class="panel panel--green">
-        <h2 class="panel-title">1. Chave API de IA Externa (Para Gerar Parecer Executivo no Relatório)</h2>
-        <p class="about-p">Coloque sua chave da <strong>OpenRouter</strong>, <strong>Google Gemini</strong> ou <strong>OpenAI</strong> para gerar relatórios executivos comentados com 1 clique:</p>
+        <h2 class="panel-title">1. Chave API de IA (OpenRouter / Gemini / OpenAI)</h2>
+        <p class="about-p">Opcional: adicione sua chave API para gerar parecer executivo automático no Relatório Final:</p>
         <div class="hud-form">
           <div class="hud-field">
             <label>Provedor</label>
@@ -536,45 +475,45 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
           </div>
           <div class="hud-field" style="flex:1;min-width:260px">
             <label>Chave API</label>
-            <input class="hud-input" type="password" id="cfgAiKey" placeholder="Cole sua chave API aqui...">
+            <input class="hud-input" type="password" id="cfgAiKey" placeholder="Cole sua chave API...">
           </div>
-          <div class="hud-field" style="min-width:240px">
+          <div class="hud-field" style="min-width:220px">
             <label>Modelo</label>
-            <input class="hud-input" id="cfgAiModel" value="openai/gpt-4o-mini" placeholder="ex: gemini-2.5-flash ou openai/gpt-4o-mini">
+            <input class="hud-input" id="cfgAiModel" value="openai/gpt-4o-mini">
           </div>
           <button class="hud-btn hud-btn--ok" type="button" id="btnSaveAiKey">Salvar Chave IA</button>
         </div>
-        <p class="sub" id="cfgAiStatusText" style="margin-top:10px">Verificando status...</p>
+        <p class="sub" id="cfgAiStatusText" style="margin-top:10px">—</p>
       </article>
 
       <article class="panel">
-        <h2 class="panel-title">2. Chaves de Acesso do Sentinela (<code>snt_...</code>) — Controle de Pastas &amp; MCP</h2>
-        <p class="about-p">Use uma chave <code>snt_...</code> para gerenciar pastas remotamente em outro computador/VPS ou autenticar qualquer Agente MCP em <code>POST /mcp</code>:</p>
+        <h2 class="panel-title">2. Gerar Chave API do Sentinela (<code>snt_...</code>) Travada na Pasta Escolhida</h2>
+        <p class="about-p">Você pode gerar uma chave API travada exclusivamente em <strong>uma única pasta</strong> para gerenciar/escanear apenas aquela pasta (localmente, em outro computador ou via MCP):</p>
         <div class="hud-form">
-          <div class="hud-field" style="min-width:240px"><label>Nome da Chave</label><input class="hud-input" id="newTokName" placeholder="ex: Agente-MCP ou Notebook"></div>
-          <div class="hud-field"><label>Permissão</label><select class="hud-select" id="newTokScope"><option value="escrita">escrita (Auditar &amp; Gerenciar Pastas)</option><option value="leitura">leitura (Apenas Consultar)</option></select></div>
-          <button class="hud-btn hud-btn--ok" type="button" id="btnCreateSntToken">🔑 Gerar Nova Chave snt_</button>
+          <div class="hud-field" style="min-width:200px"><label>Identificação</label><input class="hud-input" id="newTokName" placeholder="ex: Agente-MCP-ProjetoX"></div>
+          <div class="hud-field"><label>Permissão</label><select class="hud-select" id="newTokScope"><option value="escrita">escrita (Escanear &amp; Relatório)</option><option value="leitura">leitura (Só Ler Relatório)</option></select></div>
+          <div class="hud-field" style="flex:1;min-width:280px"><label>Travar Apenas Nesta Pasta (Recomendado)</label><input class="hud-input" id="newTokAllowedPath" placeholder="Caminho da pasta autorizada (vazio = escopo geral autorizado)"></div>
+          <button class="hud-btn hud-btn--ok" type="button" id="btnCreateSntToken">🔑 Gerar Chave API</button>
         </div>
         <div class="secret-box" id="newTokSecretBox"></div>
         <div class="table-wrap">
           <table class="hud-table">
-            <thead><tr><th>ID</th><th>Nome</th><th>Prefixo</th><th>Escopo</th><th>Criada em</th></tr></thead>
+            <thead><tr><th>ID</th><th>Nome</th><th>Prefixo</th><th>Escopo</th><th>Pasta Travada</th></tr></thead>
             <tbody id="tblTokensList"></tbody>
           </table>
         </div>
       </article>
 
       <article class="panel">
-        <h2 class="panel-title">3. Configuração Pronta do Servidor MCP (Para Claude, Antigravity, Cursor)</h2>
-        <p class="about-p">Qualquer agente de IA pode auditar pastas e publicar o Relatório Final direto neste painel usando qualquer uma das duas portas MCP abaixo:</p>
+        <h2 class="panel-title">3. Configuração do Servidor MCP (Agentes de IA)</h2>
         <pre class="code-box" id="mcpConfigSnippet"></pre>
       </article>
 
       <article class="panel">
-        <h2 class="panel-title">4. Registro de Auditoria (Chamadas MCP / REST / Painel)</h2>
+        <h2 class="panel-title">4. Auditoria de Chamadas MCP / API</h2>
         <div class="table-wrap">
           <table class="hud-table">
-            <thead><tr><th>Hora</th><th>Ator</th><th>Canal</th><th>Ferramenta</th><th>OK</th><th>Detalhe</th></tr></thead>
+            <thead><tr><th>Hora</th><th>Ator</th><th>Canal</th><th>Ferramenta</th><th>OK</th><th>Alvo</th></tr></thead>
             <tbody id="tblAuditCalls"></tbody>
           </table>
         </div>
@@ -584,61 +523,44 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
     <!-- ==================== ABA 5: MÓDULOS & REGRAS ==================== -->
     <div id="tab-modules" class="view-stack hidden">
       <article class="panel panel--green">
-        <h2 class="panel-title">Ferramentas Pluggadas Ativas (src/sentinela/tools/)</h2>
-        <div class="table-wrap">
-          <table class="hud-table">
-            <thead><tr><th>ID</th><th>Ferramenta</th><th>Versão</th><th>Função</th></tr></thead>
-            <tbody id="tblToolsList"></tbody>
-          </table>
-        </div>
+        <h2 class="panel-title">Módulos Ativos do Motor Sentinela</h2>
+        <div class="table-wrap"><table class="hud-table"><thead><tr><th>ID</th><th>Nome</th><th>Versão</th><th>Descrição</th></tr></thead><tbody id="tblToolsList"></tbody></table></div>
       </article>
       <article class="panel">
-        <h2 class="panel-title">Regras SAST Próprias do Motor Sentinela (src/sentinela/rules/*.yaml)</h2>
-        <div class="table-wrap">
-          <table class="hud-table">
-            <thead><tr><th>ID da Regra</th><th>Arquivo YAML</th></tr></thead>
-            <tbody id="tblRulesList"></tbody>
-          </table>
-        </div>
+        <h2 class="panel-title">Regras SAST Customizadas Ativas</h2>
+        <div class="table-wrap"><table class="hud-table"><thead><tr><th>Regra</th><th>Arquivo</th></tr></thead><tbody id="tblRulesList"></tbody></table></div>
       </article>
     </div>
 
     <!-- ==================== ABA 6: CHECKLIST 19 CLASSES ==================== -->
     <div id="tab-checklist" class="view-stack hidden">
       <article class="panel">
-        <h2 class="panel-title">Checklist Reverso das 19 Classes (Revisão Humana + Agente MCP)</h2>
-        <div class="table-wrap">
-          <table class="hud-table">
-            <thead><tr><th>OK</th><th>#</th><th>Classe</th><th>Cobertura</th><th>O que validar na leitura de código</th></tr></thead>
-            <tbody id="tblChk19"></tbody>
-          </table>
-        </div>
+        <h2 class="panel-title">Checklist Reverso das 19 Classes</h2>
+        <div class="table-wrap"><table class="hud-table"><thead><tr><th>OK</th><th>#</th><th>Classe</th><th>Cobertura</th><th>Verificação</th></tr></thead><tbody id="tblChk19"></tbody></table></div>
       </article>
     </div>
 
   </main>
 
-  <!-- ===== FOOTER ===== -->
   <footer class="foot">
     <div class="chip"><span id="footPathText">—</span></div>
-    <div class="updated">Motor Sentinela v<span id="footVer">1.0.0</span> • <span id="hudClock">--:--:--</span></div>
-    <div class="chip chip--ok" id="footRightChip"><span id="footRightText">MCP &amp; API Online</span></div>
+    <div class="updated">Sentinela v<span id="footVer">1.0.0</span> • <span id="hudClock">--:--:--</span></div>
+    <div class="chip chip--ok"><span id="footRightText">Escopo Isolado &amp; MCP Ativos</span></div>
   </footer>
 
 </div>
 </div>
 
-<!-- ===== MODAL DE AUTENTICAÇÃO POR CHAVE API ===== -->
+<!-- MODAL DE CHAVE API -->
 <div class="modal-backdrop hidden" id="authModal">
   <div class="panel modal-card">
-    <h2 class="panel-title">🔑 Chave API de Acesso ao Sentinela</h2>
-    <p class="about-p">Esta chave autentica o gerenciamento de pastas (local ou remoto) e chamadas REST/MCP (<code>Authorization: Bearer snt_...</code>).</p>
+    <h2 class="panel-title">🔑 Autenticação por Chave API Sentinela</h2>
     <div class="hud-form">
       <div class="hud-field" style="flex:1">
-        <label>Chave API Sentinela (snt_...)</label>
+        <label>Chave API (snt_...)</label>
         <input class="hud-input" id="modalApiKeyInput" placeholder="snt_...">
       </div>
-      <button class="hud-btn hud-btn--ok" type="button" id="btnSaveModalKey">Autenticar</button>
+      <button class="hud-btn hud-btn--ok" type="button" id="btnSaveModalKey">Conectar</button>
     </div>
     <div style="display:flex;justify-content:space-between;margin-top:14px">
       <button class="hud-btn hud-btn--ghost hud-btn--sm" type="button" id="btnCopyMyKey">Copiar Chave Atual</button>
@@ -661,7 +583,6 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
 
 let apiKey = sessionStorage.getItem('snt_api_key') || '';
 let selectedPath = '';
-let selectedName = '';
 let currentReport = null;
 let timerInt = null;
 let startMs = 0;
@@ -688,14 +609,12 @@ async function callApi(tool, body = {}) {
     body: JSON.stringify(body)
   });
   const data = await res.json();
-  if (!res.ok || data.ok === false) {
-    throw new Error(data.erro || ('Erro HTTP ' + res.status));
-  }
+  if (!res.ok || data.ok === false) throw new Error(data.erro || ('Erro HTTP ' + res.status));
   return data.dados;
 }
 
 function showTab(tabId) {
-  ['live', 'report', 'folders', 'config', 'modules', 'checklist'].forEach(id => {
+  ['live', 'report', 'scope', 'config', 'modules', 'checklist'].forEach(id => {
     document.getElementById('tab-' + id).classList.toggle('hidden', id !== tabId);
   });
   document.querySelectorAll('.side a[data-tab]').forEach(a => {
@@ -703,7 +622,7 @@ function showTab(tabId) {
     else a.removeAttribute('aria-current');
   });
   if (tabId === 'report') document.getElementById('repNotifBadge').classList.add('hidden');
-  if (tabId === 'folders') refreshExplorer('');
+  if (tabId === 'scope') refreshAuthorizedScope();
   if (tabId === 'config') refreshTokensAndAi();
 }
 document.querySelectorAll('.side a[data-tab]').forEach(a => {
@@ -717,20 +636,18 @@ function logConsole(line, cls = '') {
   box.appendChild(el('div', 'log-ln ' + cls, line));
   box.scrollTop = box.scrollHeight;
 }
-document.getElementById('btnClearLog').addEventListener('click', () => {
-  document.getElementById('consoleHud').replaceChildren();
-});
+document.getElementById('btnClearLog').addEventListener('click', () => document.getElementById('consoleHud').replaceChildren());
 
-/* ===== INSPEÇÃO REAL IMEDIATA AO TROCAR DE PASTA ===== */
-async function selectFolder(name, pathStr) {
-  selectedName = name;
-  selectedPath = pathStr;
-  document.getElementById('domainLabel').textContent = name;
-  document.getElementById('footPathText').textContent = pathStr;
-  document.getElementById('domainMenu').classList.add('hidden');
-
+async function applyTargetFolder(pathStr, nameStr = '') {
+  if (!pathStr.trim()) return;
   try {
-    const insp = await callApi('inspecionar_projeto', { caminho: pathStr });
+    const res = await callApi('definir_pasta_alvo', { caminho: pathStr.trim(), nome: nameStr.trim() });
+    selectedPath = res.folder.path;
+    document.getElementById('targetPathInput').value = selectedPath;
+    document.getElementById('newTokAllowedPath').value = selectedPath;
+    document.getElementById('footPathText').textContent = selectedPath;
+
+    const insp = await callApi('inspecionar_projeto', { caminho: selectedPath });
     document.getElementById('hudRealFilesCount').textContent = String(insp.code_files_count);
     document.getElementById('hudGitBadge').textContent = insp.has_git ? 'GIT: ATIVO' : 'SEM .GIT';
     document.getElementById('hudRealStackText').textContent = insp.stack_summary;
@@ -738,100 +655,95 @@ async function selectFolder(name, pathStr) {
     const ulTests = document.getElementById('hudRealTestsInfo');
     ulTests.replaceChildren();
     if (insp.is_empty) {
-      const li = el('li');
-      li.append(el('span', 'dot c-yellow'), el('span', 'lbl', '⚠️ Pasta vazia — 0 arquivos de código encontrados'));
+      const li = el('li'); li.append(el('span', 'dot c-yellow'), el('span', 'lbl', '⚠️ Pasta vazia (0 arquivos de código)'));
       ulTests.appendChild(li);
-
-      document.getElementById('hdrStatusPill').className = 'status-pill is-warn';
-      document.getElementById('hdrStatusTitle').textContent = 'PASTA VAZIA (0 ARQUIVOS)';
-      document.getElementById('hdrStatusSub').textContent = 'Nenhum código-fonte nesta pasta';
       document.getElementById('heroBanner').className = 'banner is-warn';
-      document.getElementById('heroBannerTitle').textContent = 'PASTA VAZIA';
-      document.getElementById('heroBannerSub').textContent = pathStr + ' não contém arquivos de código';
-      document.getElementById('hudFindingsCount').textContent = '—';
-      document.getElementById('hudGradeBadge').textContent = 'NOTA: N/A';
+      document.getElementById('heroBannerTitle').textContent = 'PASTA VAZIA (0 ARQUIVOS)';
+      document.getElementById('heroBannerSub').textContent = 'Informe uma pasta com código-fonte para auditar';
     } else {
       const suitesTxt = insp.detected_test_suites.length
-        ? ('Suítes detectadas: ' + insp.detected_test_suites.join(', '))
-        : 'Sem testes unitários dedicados (rodará Sintaxe + SAST + Módulos)';
-      const li1 = el('li');
-      li1.append(el('span', 'dot c-blue'), el('span', 'lbl', suitesTxt));
-      const li2 = el('li');
-      li2.append(el('span', 'dot c-green'), el('span', 'lbl', 'Total na pasta: ' + insp.total_files + ' arquivo(s)'));
-      ulTests.append(li1, li2);
-
-      document.getElementById('hdrStatusPill').className = 'status-pill';
-      document.getElementById('hdrStatusTitle').textContent = 'PASTA PRONTA (' + insp.code_files_count + ' ARQS)';
-      document.getElementById('hdrStatusSub').textContent = insp.stack_summary;
+        ? ('Testes detectados: ' + insp.detected_test_suites.join(', '))
+        : 'Validação de Sintaxe + Motor SAST + Módulos';
+      const li1 = el('li'); li1.append(el('span', 'dot c-blue'), el('span', 'lbl', suitesTxt));
+      ulTests.appendChild(li1);
       document.getElementById('heroBanner').className = 'banner';
-      document.getElementById('heroBannerTitle').textContent = insp.code_files_count + ' ARQUIVOS PRONTOS';
-      document.getElementById('heroBannerSub').textContent = 'Clique em "▶ Auditar Pasta Agora" para escanear ' + name;
+      document.getElementById('heroBannerTitle').textContent = insp.code_files_count + ' ARQUIVOS NA PASTA';
+      document.getElementById('heroBannerSub').textContent = res.folder.name + ' pronta para escaneamento';
     }
+    await refreshAuthorizedScope();
   } catch (err) {
     showToast(err.message, 'err');
   }
 }
 
-async function refreshFoldersDropdown() {
-  const data = await callApi('listar_pastas');
-  const menu = document.getElementById('domainMenu');
+document.getElementById('btnApplyTarget').addEventListener('click', () => {
+  applyTargetFolder(document.getElementById('targetPathInput').value);
+});
+
+async function refreshAuthorizedScope() {
+  const data = await callApi('listar_pastas_autorizadas');
   const tbody = document.getElementById('tblManagedFolders');
-  menu.replaceChildren();
   tbody.replaceChildren();
-
-  (data.folders || []).forEach(f => {
-    const b = el('button', f.path === selectedPath ? 'active' : '');
-    b.type = 'button';
-    const tagTxt = f.is_empty ? '0 arqs (vazia)' : (f.code_files_count + ' arqs');
-    b.append(el('span', '', f.name), el('small', '', tagTxt));
-    b.addEventListener('click', () => selectFolder(f.name, f.path));
-    menu.appendChild(b);
-
+  if (!(data.folders || []).length) {
+    const tr = el('tr');
+    const td = el('td', 'empty-row', 'Nenhuma pasta colocada ainda. Cole o caminho da pasta acima.');
+    td.colSpan = 5; tr.appendChild(td); tbody.appendChild(tr);
+    return;
+  }
+  data.folders.forEach(f => {
     const tr = el('tr');
     tr.appendChild(el('td', '', f.name));
     const tdP = el('td'); tdP.appendChild(el('code', '', f.path)); tr.appendChild(tdP);
     tr.appendChild(el('td', '', String(f.code_files_count)));
     tr.appendChild(el('td', '', f.stack_summary));
     const tdAct = el('td');
-    const btnAud = el('button', 'hud-btn hud-btn--ok hud-btn--sm', '▶ Auditar');
-    btnAud.type = 'button';
-    btnAud.style.marginRight = '6px';
-    btnAud.addEventListener('click', () => {
-      selectFolder(f.name, f.path).then(() => { showTab('live'); triggerAudit(); });
+    const bRun = el('button', 'hud-btn hud-btn--ok hud-btn--sm', '▶ Usar & Escanear');
+    bRun.type = 'button'; bRun.style.marginRight = '6px';
+    bRun.addEventListener('click', async () => {
+      selectedPath = f.path;
+      document.getElementById('targetPathInput').value = f.path;
+      showTab('live');
+      await triggerAudit();
     });
-    const btnRem = el('button', 'hud-btn hud-btn--danger hud-btn--sm', 'Remover');
-    btnRem.type = 'button';
-    btnRem.addEventListener('click', async () => {
-      await callApi('remover_pasta', { id_ou_caminho: f.id });
-      refreshFoldersDropdown();
+    const bRem = el('button', 'hud-btn hud-btn--danger hud-btn--sm', 'Remover');
+    bRem.type = 'button';
+    bRem.addEventListener('click', async () => {
+      await callApi('remover_pasta_alvo', { id_ou_caminho: f.id });
+      refreshAuthorizedScope();
     });
-    tdAct.append(btnAud, btnRem);
+    tdAct.append(bRun, bRem);
     tr.appendChild(tdAct);
     tbody.appendChild(tr);
   });
-
-  const btnBrowse = el('button', '');
-  btnBrowse.type = 'button';
-  btnBrowse.style.borderTop = '1px solid rgba(31,213,255,.25)';
-  btnBrowse.append(el('span', '', '➕ Escolher Outra Pasta no Computador...'), el('small', '', 'Explorador'));
-  btnBrowse.addEventListener('click', () => {
-    document.getElementById('domainMenu').classList.add('hidden');
-    showTab('folders');
-  });
-  menu.appendChild(btnBrowse);
 }
 
-/* ===== DISPARO DE AUDITORIA REAL ===== */
+document.getElementById('btnAddAndAudit').addEventListener('click', async () => {
+  const p = document.getElementById('newFolderPath').value.trim();
+  const n = document.getElementById('newFolderName').value.trim();
+  if (!p) return;
+  await applyTargetFolder(p, n);
+  document.getElementById('newFolderPath').value = '';
+  document.getElementById('newFolderName').value = '';
+  showTab('live');
+  await triggerAudit();
+});
+
 async function triggerAudit() {
-  if (!selectedPath) return;
+  const inputVal = document.getElementById('targetPathInput').value.trim();
+  if (inputVal && inputVal !== selectedPath) {
+    await applyTargetFolder(inputVal);
+  }
+  if (!selectedPath) { showToast('Informe o caminho da pasta alvo primeiro.', 'err'); return; }
   const mode = document.getElementById('scanModeSelect').value;
   document.getElementById('btnRunAudit').disabled = true;
   try {
-    await fetch('/api/start_async_audit', {
+    const res = await fetch('/api/start_async_audit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
       body: JSON.stringify({ caminho: selectedPath, modo: mode })
     });
+    const j = await res.json();
+    if (!res.ok || j.ok === false) throw new Error(j.erro || 'Falha ao iniciar');
   } catch (err) {
     document.getElementById('btnRunAudit').disabled = false;
     showToast(err.message, 'err');
@@ -839,76 +751,70 @@ async function triggerAudit() {
 }
 document.getElementById('btnRunAudit').addEventListener('click', triggerAudit);
 
-/* ===== RENDERIZAÇÃO DO RELATÓRIO FINAL COMPLETO ===== */
 function renderReportView(rep) {
   if (!rep) return;
   currentReport = rep;
   const area = document.getElementById('reportRenderArea');
   area.replaceChildren();
 
-  // Faixa de KPIs do Relatório
   const strip = el('div', 'kpi-strip');
-  const k1 = el('div', 'kpi-card'); k1.append(el('small', '', 'Nota de Segurança'), el('strong', '', rep.grade));
-  const k2 = el('div', 'kpi-card'); k2.append(el('small', '', 'Arquivos Analisados'), el('strong', '', String(rep.files_count)));
-  const k3 = el('div', 'kpi-card'); k3.append(el('small', '', 'Regras Executadas'), el('strong', '', String(rep.rules_executed)));
-  const k4 = el('div', 'kpi-card'); k4.append(el('small', '', 'Vulnerabilidades'), el('strong', '', String(rep.findings_count)));
-  k4.querySelector('strong').style.color = rep.findings_count === 0 && rep.status !== 'pasta_vazia' ? 'var(--green)' : 'var(--red)';
-  const k5 = el('div', 'kpi-card'); k5.append(el('small', '', 'Testes / Sintaxe'), el('strong', '', rep.tests_passed + ' OK'));
-  strip.append(k1, k2, k3, k4, k5);
+  const addKpi = (lbl, val, color = '') => {
+    const c = el('div', 'kpi-card');
+    const st = el('strong', '', String(val));
+    if (color) st.style.color = color;
+    c.append(el('small', '', lbl), st);
+    strip.appendChild(c);
+  };
+  addKpi('Nota de Segurança', rep.grade);
+  addKpi('Arquivos Analisados', rep.files_count);
+  addKpi('Regras Executadas', rep.rules_executed);
+  addKpi('Vulnerabilidades', rep.findings_count, rep.findings_count === 0 && rep.status !== 'pasta_vazia' ? 'var(--green)' : 'var(--red)');
+  addKpi('Testes / Sintaxe', rep.tests_passed + ' OK');
   area.appendChild(strip);
 
-  // Resumo Executivo
   const pExec = el('article', 'panel');
-  pExec.appendChild(el('h2', 'panel-title', 'Relatório de Auditoria — ' + rep.target_name + ' (' + rep.created_at_br + ')'));
-  pExec.appendChild(el('p', 'about-p', 'Caminho: ' + rep.target_path + ' • Stack: ' + rep.stack_summary + ' • Autor: ' + rep.author));
+  pExec.appendChild(el('h2', 'panel-title', 'Relatório Final — ' + rep.target_name + ' (' + rep.created_at_br + ')'));
+  pExec.appendChild(el('p', 'about-p', 'Pasta Escolhida: ' + rep.target_path + ' • Stack: ' + rep.stack_summary + ' • Executado por: ' + rep.author));
   pExec.appendChild(el('p', 'about-p', rep.executive_summary));
   if (rep.ai_executive_notes) {
-    pExec.appendChild(el('h3', 'panel-title', 'Parecer Especializado (IA / Agente MCP)'));
+    pExec.appendChild(el('h3', 'panel-title', 'Parecer Técnico & Plano de Ação (Agente MCP / IA)'));
     pExec.appendChild(el('pre', 'code-box', rep.ai_executive_notes));
   }
   area.appendChild(pExec);
 
-  // Tabela de Vulnerabilidades Encontradas
   const pVulns = el('article', 'panel');
   const allIssues = [...(rep.sast_findings || []), ...(rep.module_alerts || [])];
-  pVulns.appendChild(el('h2', 'panel-title', 'Detalhamento de Vulnerabilidades e Exposição (' + allIssues.length + ')'));
+  pVulns.appendChild(el('h2', 'panel-title', 'Vulnerabilidades e Alertas Encontrados (' + allIssues.length + ')'));
   if (rep.status === 'pasta_vazia') {
-    pVulns.appendChild(el('p', 'empty-row', '⚠️ Pasta vazia (0 arquivos de código). Nenhum arquivo para auditar.'));
+    pVulns.appendChild(el('p', 'empty-row', '⚠️ Pasta vazia (0 arquivos de código).'));
   } else if (allIssues.length === 0) {
-    pVulns.appendChild(el('p', 'empty-row', '✅ Zero vulnerabilidades estáticas ou alertas de exposição nos ' + rep.files_count + ' arquivos verificados.'));
+    pVulns.appendChild(el('p', 'empty-row', '✅ Nenhuma vulnerabilidade detectada nos ' + rep.files_count + ' arquivos analisados.'));
   } else {
     const wrap = el('div', 'table-wrap');
     const tbl = el('table', 'hud-table');
-    const thead = el('thead');
-    const trh = el('tr');
-    ['Severidade', 'Regra / Módulo', 'Arquivo : Linha', 'Explicação & Trecho Afetado'].forEach(h => trh.appendChild(el('th', '', h)));
+    const thead = el('thead'); const trh = el('tr');
+    ['Severidade', 'Regra / Módulo', 'Arquivo : Linha', 'Risco & Código'].forEach(h => trh.appendChild(el('th', '', h)));
     thead.appendChild(trh);
     const tbody = el('tbody');
     allIssues.forEach(it => {
       const tr = el('tr');
-      const tdSev = el('td');
-      const isErr = it.severity === 'ERROR';
-      tdSev.appendChild(el('span', 'tag ' + (isErr ? 'tag--danger' : 'tag--warn'), it.severity));
-      const tdRule = el('td'); tdRule.appendChild(el('code', '', it.rule));
-      const tdLoc = el('td'); tdLoc.appendChild(el('code', '', it.line ? (it.file + ':' + it.line) : it.file));
-      const tdMsg = el('td');
-      tdMsg.appendChild(el('div', '', it.message));
-      if (it.snippet) tdMsg.appendChild(el('pre', 'code-box', it.snippet));
-      tr.append(tdSev, tdRule, tdLoc, tdMsg);
+      const tdS = el('td'); tdS.appendChild(el('span', 'tag ' + (it.severity === 'ERROR' ? 'tag--danger' : 'tag--warn'), it.severity));
+      const tdR = el('td'); tdR.appendChild(el('code', '', it.rule));
+      const tdL = el('td'); tdL.appendChild(el('code', '', it.line ? (it.file + ':' + it.line) : it.file));
+      const tdM = el('td'); tdM.appendChild(el('div', '', it.message));
+      if (it.snippet) tdM.appendChild(el('pre', 'code-box', it.snippet));
+      tr.append(tdS, tdR, tdL, tdM);
       tbody.appendChild(tr);
     });
-    tbl.append(thead, tbody);
-    wrap.appendChild(tbl);
-    pVulns.appendChild(wrap);
+    tbl.append(thead, tbody); wrap.appendChild(tbl); pVulns.appendChild(wrap);
   }
   area.appendChild(pVulns);
 
-  // Tabela de Testes & Sintaxe Executados
   const pTests = el('article', 'panel');
   const checks = rep.test_checks || [];
-  pTests.appendChild(el('h2', 'panel-title', 'Testes Nativos & Validações de Sintaxe (' + checks.length + ')'));
+  pTests.appendChild(el('h2', 'panel-title', 'Verificações de Sintaxe e Testes (' + checks.length + ')'));
   if (!checks.length) {
-    pTests.appendChild(el('p', 'about-p', 'Nenhuma suíte de testes automatizados dedicada encontrada neste diretório.'));
+    pTests.appendChild(el('p', 'about-p', 'Nenhuma suíte de testes automatizados encontrada nesta pasta.'));
   } else {
     const ul = el('ul', 'list');
     checks.forEach(c => {
@@ -938,47 +844,35 @@ async function refreshReportsHistory(selectId = '') {
   }
 }
 document.getElementById('reportHistorySelect').addEventListener('change', async (e) => {
-  if (e.target.value) {
-    const full = await callApi('obter_relatorio', { id: e.target.value });
-    renderReportView(full);
-  }
+  if (e.target.value) renderReportView(await callApi('obter_relatorio', { id: e.target.value }));
 });
-
 document.getElementById('btnPrintPdf').addEventListener('click', () => window.print());
 document.getElementById('btnDownloadMd').addEventListener('click', () => {
   if (!currentReport) return;
-  const blob = new Blob([currentReport.markdown || ''], { type: 'text/markdown;charset=utf-8' });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
+  a.href = URL.createObjectURL(new Blob([currentReport.markdown || ''], { type: 'text/markdown;charset=utf-8' }));
   a.download = `relatorio-${currentReport.target_name}-${currentReport.id}.md`;
   a.click();
 });
 document.getElementById('btnDownloadJson').addEventListener('click', () => {
   if (!currentReport) return;
-  const blob = new Blob([JSON.stringify(currentReport, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(currentReport, null, 2)], { type: 'application/json' }));
   a.download = `relatorio-${currentReport.target_name}-${currentReport.id}.json`;
   a.click();
 });
 document.getElementById('btnGenerateAiReport').addEventListener('click', async () => {
-  if (!currentReport) { showToast('Rode uma auditoria primeiro.', 'err'); return; }
+  if (!currentReport) { showToast('Execute um scan primeiro.', 'err'); return; }
   const btn = document.getElementById('btnGenerateAiReport');
-  btn.disabled = true;
-  btn.textContent = '⏳ Consultando IA...';
+  btn.disabled = true; btn.textContent = '⏳ Gerando...';
   try {
     const res = await callApi('gerar_parecer_ia', { relatorio_id: currentReport.id });
     renderReportView(res.report);
-    showToast('Parecer executivo de IA anexado ao relatório!');
-  } catch (err) {
-    showToast(err.message, 'err');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '✨ Gerar Parecer Executivo c/ Chave API IA';
-  }
+    showToast('Parecer executivo gerado!');
+  } catch (err) { showToast(err.message, 'err'); }
+  finally { btn.disabled = false; btn.textContent = '✨ Gerar Parecer Executivo c/ Chave API IA'; }
 });
 
-/* ===== BARRAMENTO SSE GLOBAL (MOSTRA EXECUÇÕES DA UI E DO MCP AO VIVO!) ===== */
 function connectGlobalEventStream() {
   const es = new EventSource('/api/events?key=' + encodeURIComponent(apiKey));
   let liveFindingsCount = 0;
@@ -989,26 +883,18 @@ function connectGlobalEventStream() {
     if (msg.type === 'audit_begin') {
       liveFindingsCount = 0;
       selectedPath = msg.target;
-      selectedName = msg.target_name;
-      document.getElementById('domainLabel').textContent = msg.target_name;
+      document.getElementById('targetPathInput').value = msg.target;
       document.getElementById('footPathText').textContent = msg.target;
       document.getElementById('btnOpenReportHero').classList.add('hidden');
       document.getElementById('consoleHud').replaceChildren();
-      document.getElementById('liveFindingsList').replaceChildren(
-        el('li', '', '')
-      );
-      document.getElementById('liveFindingsList').firstChild.append(
-        el('span', 'dot c-blue pulse'),
-        el('span', 'lbl', 'Varrendo arquivos em busca de vulnerabilidades...')
-      );
+      document.getElementById('liveFindingsList').replaceChildren();
+      const liInit = el('li'); liInit.append(el('span', 'dot c-blue pulse'), el('span', 'lbl', 'Analisando código da pasta escolhida...'));
+      document.getElementById('liveFindingsList').appendChild(liInit);
 
       document.getElementById('heroBox').classList.add('is-scanning');
       document.getElementById('heroBanner').className = 'banner';
-      document.getElementById('heroBannerTitle').textContent = 'AUDITANDO EM TEMPO REAL';
-      document.getElementById('heroBannerSub').textContent = `${msg.target_name} (disparado por ${msg.actor})`;
-      document.getElementById('hdrStatusPill').className = 'status-pill';
-      document.getElementById('hdrStatusTitle').textContent = 'VARREDURA EM EXECUÇÃO';
-      document.getElementById('hdrStatusSub').textContent = msg.inspection.stack_summary;
+      document.getElementById('heroBannerTitle').textContent = 'ESCANEANDO PASTA';
+      document.getElementById('heroBannerSub').textContent = `${msg.target_name} (por ${msg.actor})`;
       document.getElementById('hudRealFilesCount').textContent = String(msg.inspection.code_files_count);
       document.getElementById('hudRealStackText').textContent = msg.inspection.stack_summary;
       document.getElementById('hudFindingsCount').textContent = '0';
@@ -1027,10 +913,8 @@ function connectGlobalEventStream() {
       ul.replaceChildren();
       msg.stages.forEach(s => {
         const li = el('li');
-        const dot = el('span', 'dot ' + (s.status === 'ok' ? 'c-green' : 'c-blue'));
-        dot.id = 'dyn-dot-' + s.id;
-        const tm = el('time', '', s.badge);
-        tm.id = 'dyn-tm-' + s.id;
+        const dot = el('span', 'dot ' + (s.status === 'ok' ? 'c-green' : 'c-blue')); dot.id = 'dyn-dot-' + s.id;
+        const tm = el('time', '', s.badge); tm.id = 'dyn-tm-' + s.id;
         li.append(dot, el('span', 'lbl', s.title), tm);
         ul.appendChild(li);
       });
@@ -1046,7 +930,7 @@ function connectGlobalEventStream() {
       if (msg.progress) document.getElementById('liveProgFill').style.width = msg.progress + '%';
     }
     else if (msg.type === 'file_focus') {
-      document.getElementById('liveActionBadge').textContent = 'EM EXECUÇÃO';
+      document.getElementById('liveActionBadge').textContent = 'ANALISANDO';
       document.getElementById('liveFileText').textContent = `${msg.action} → ${msg.file}`;
     }
     else if (msg.type === 'finding_live') {
@@ -1056,10 +940,7 @@ function connectGlobalEventStream() {
       if (liveFindingsCount === 1) ul.replaceChildren();
       if (liveFindingsCount <= 6) {
         const li = el('li');
-        li.append(
-          el('span', 'dot ' + (f.severity === 'ERROR' ? 'c-red' : 'c-yellow')),
-          el('span', 'lbl', `[${f.severity}] ${f.file}${f.line ? ':' + f.line : ''} — ${f.rule}`)
-        );
+        li.append(el('span', 'dot ' + (f.severity === 'ERROR' ? 'c-red' : 'c-yellow')), el('span', 'lbl', `[${f.severity}] ${f.file}${f.line ? ':' + f.line : ''} — ${f.rule}`));
         ul.appendChild(li);
       }
       const fc = document.getElementById('hudFindingsCount');
@@ -1077,22 +958,20 @@ function connectGlobalEventStream() {
 
       const rep = msg.report;
       document.getElementById('hudGradeBadge').textContent = 'NOTA: ' + rep.grade;
-      document.getElementById('hudScanStatsSub').textContent =
-        `${rep.files_count} arqs escaneados • ${rep.rules_executed} regras • ${rep.duration_sec}s`;
+      document.getElementById('hudScanStatsSub').textContent = `${rep.files_count} arqs escaneados • ${rep.rules_executed} regras • ${rep.duration_sec}s`;
 
-      // Atualiza breakdown real por severidade
       const allIss = [...(rep.sast_findings || []), ...(rep.module_alerts || [])];
       const errC = allIss.filter(x => x.severity === 'ERROR').length;
       const warnC = allIss.filter(x => x.severity !== 'ERROR').length;
       const bList = document.getElementById('hudSeverityBreakdown');
       bList.replaceChildren();
       if (rep.status === 'pasta_vazia') {
-        const li = el('li'); li.append(el('span', 'dot c-yellow'), el('span', 'lbl', 'Pasta vazia — 0 arquivos de código'), el('time', '', 'N/A'));
+        const li = el('li'); li.append(el('span', 'dot c-yellow'), el('span', 'lbl', 'Pasta vazia (0 arquivos)'), el('time', '', 'N/A'));
         bList.appendChild(li);
       } else {
         const l1 = el('li'); l1.append(el('span', 'dot ' + (errC ? 'c-red' : 'c-green')), el('span', 'lbl', 'Alta / Crítica (ERROR)'), el('time', '', String(errC)));
         const l2 = el('li'); l2.append(el('span', 'dot ' + (warnC ? 'c-yellow' : 'c-green')), el('span', 'lbl', 'Média / Aviso (WARNING)'), el('time', '', String(warnC)));
-        const l3 = el('li'); l3.append(el('span', 'dot ' + (rep.tests_failed ? 'c-red' : 'c-green')), el('span', 'lbl', 'Validações & Testes'), el('time', '', `${rep.tests_passed} OK / ${rep.tests_failed} Falhas`));
+        const l3 = el('li'); l3.append(el('span', 'dot ' + (rep.tests_failed ? 'c-red' : 'c-green')), el('span', 'lbl', 'Testes & Sintaxe'), el('time', '', `${rep.tests_passed} OK / ${rep.tests_failed} Falhas`));
         bList.append(l1, l2, l3);
       }
 
@@ -1101,155 +980,66 @@ function connectGlobalEventStream() {
         document.getElementById('hudFindingsCount').className = 'big big--yellow';
         document.getElementById('heroBanner').className = 'banner is-warn';
         document.getElementById('heroBannerTitle').textContent = 'PASTA VAZIA (0 ARQUIVOS)';
-        document.getElementById('heroBannerSub').textContent = 'Não há código nesta pasta para auditar';
-        document.getElementById('hdrStatusPill').className = 'status-pill is-warn';
-        document.getElementById('hdrStatusTitle').textContent = 'PASTA SEM CÓDIGO';
+        document.getElementById('heroBannerSub').textContent = 'Nenhum código encontrado nesta pasta';
         document.getElementById('liveActionBadge').textContent = 'VAZIA';
         document.getElementById('liveFileText').textContent = rep.executive_summary;
-        document.getElementById('liveFindingsList').replaceChildren();
-        const liV = el('li'); liV.append(el('span', 'dot c-yellow'), el('span', 'lbl', '⚠️ Diretório vazio — escolha um projeto com arquivos'));
-        document.getElementById('liveFindingsList').appendChild(liV);
       } else if (rep.findings_count === 0 && rep.tests_failed === 0) {
         document.getElementById('hudFindingsCount').textContent = '0';
         document.getElementById('hudFindingsCount').className = 'big big--green';
         document.getElementById('heroBanner').className = 'banner is-ok';
         document.getElementById('heroBannerTitle').textContent = `APROVADO (${rep.files_count} ARQS)`;
         document.getElementById('heroBannerSub').textContent = `Nota ${rep.grade} • 0 vulnerabilidades em ${rep.target_name}`;
-        document.getElementById('hdrStatusPill').className = 'status-pill is-ok';
-        document.getElementById('hdrStatusTitle').textContent = 'AUDITORIA CONCLUÍDA — LIMPO';
-        document.getElementById('liveActionBadge').textContent = 'CONCLUÍDO';
-        document.getElementById('liveFileText').textContent = `Relatório pronto: ${rep.files_count} arquivos analisados com 0 falhas.`;
+        document.getElementById('liveActionBadge').textContent = 'RELATÓRIO PRONTO';
+        document.getElementById('liveFileText').textContent = `Concluído em ${rep.duration_sec}s: ${rep.files_count} arquivos analisados com 0 falhas. Clique em Relatório!`;
         document.getElementById('liveFindingsList').replaceChildren();
-        const liOk = el('li'); liOk.append(el('span', 'dot c-green'), el('span', 'lbl', `✅ 0 vulnerabilidades nos ${rep.files_count} arquivos (${rep.stack_summary})`));
+        const liOk = el('li'); liOk.append(el('span', 'dot c-green'), el('span', 'lbl', `✅ 0 falhas nos ${rep.files_count} arquivos (${rep.stack_summary})`));
         document.getElementById('liveFindingsList').appendChild(liOk);
       } else {
         document.getElementById('hudFindingsCount').textContent = String(rep.findings_count);
         document.getElementById('hudFindingsCount').className = 'big big--red';
         document.getElementById('heroBanner').className = 'banner is-err';
         document.getElementById('heroBannerTitle').textContent = `${rep.findings_count} FALHA(S) DETECTADA(S)`;
-        document.getElementById('heroBannerSub').textContent = `Nota ${rep.grade} • Abra o Relatório Final para corrigir`;
-        document.getElementById('hdrStatusPill').className = 'status-pill is-err';
-        document.getElementById('hdrStatusTitle').textContent = `${rep.findings_count} PONTO(S) DE ATENÇÃO`;
+        document.getElementById('heroBannerSub').textContent = `Nota ${rep.grade} • Veja o Relatório Final completo`;
         document.getElementById('liveActionBadge').textContent = 'RELATÓRIO PRONTO';
-        document.getElementById('liveFileText').textContent = `Foram encontrados ${rep.findings_count} alertas em ${rep.target_name}. Clique em Relatório!`;
+        document.getElementById('liveFileText').textContent = `${rep.findings_count} achado(s) em ${rep.target_name}. Abra a aba Relatório!`;
       }
 
       document.getElementById('btnOpenReportHero').classList.remove('hidden');
       document.getElementById('repNotifBadge').classList.remove('hidden');
       refreshReportsHistory(rep.id);
-      refreshFoldersDropdown();
+      refreshAuthorizedScope();
     }
     else if (msg.type === 'report_updated') {
       renderReportView(msg.report);
       document.getElementById('repNotifBadge').classList.remove('hidden');
-      showToast('Relatório atualizado com parecer do Agente / IA!');
+      showToast('Relatório enriquecido pelo Agente MCP / IA!');
     }
   };
 }
 
-/* ===== EXPLORADOR DE DIRETÓRIOS DA MÁQUINA ===== */
-let explorerParent = '';
-let explorerCurrent = '';
-async function refreshExplorer(pathStr) {
-  try {
-    const data = await callApi('navegar_computador', { caminho: pathStr });
-    explorerCurrent = data.current_path;
-    explorerParent = data.parent_path;
-    document.getElementById('explorerCurrPath').textContent = explorerCurrent;
-
-    const grid = document.getElementById('explorerGrid');
-    grid.replaceChildren();
-    (data.directories || []).forEach(d => {
-      const card = el('div', 'dir-card');
-      const nm = el('div', 'dir-name', '📁 ' + d.name);
-      nm.title = d.path;
-      nm.addEventListener('click', () => refreshExplorer(d.path));
-      const small = el('span', 'tag tag--info', d.approx_files + ' arqs');
-      const btnUse = el('button', 'hud-btn hud-btn--ok hud-btn--sm', 'Auditar');
-      btnUse.type = 'button';
-      btnUse.addEventListener('click', async () => {
-        await callApi('cadastrar_pasta', { caminho: d.path, nome: d.name });
-        await refreshFoldersDropdown();
-        await selectFolder(d.name, d.path);
-        showTab('live');
-        triggerAudit();
-      });
-      card.append(nm, small, btnUse);
-      grid.appendChild(card);
-    });
-  } catch (err) {
-    showToast(err.message, 'err');
-  }
-}
-document.getElementById('btnExplorerUp').addEventListener('click', () => {
-  if (explorerParent) refreshExplorer(explorerParent);
-});
-document.getElementById('btnAuditExplorerCurr').addEventListener('click', async () => {
-  if (!explorerCurrent) return;
-  await callApi('cadastrar_pasta', { caminho: explorerCurrent });
-  await refreshFoldersDropdown();
-  await selectFolder(explorerCurrent.split(/[\\/]/).pop() || explorerCurrent, explorerCurrent);
-  showTab('live');
-  triggerAudit();
-});
-document.getElementById('btnAddFolder').addEventListener('click', async () => {
-  const p = document.getElementById('newFolderPath').value.trim();
-  const n = document.getElementById('newFolderName').value.trim();
-  if (!p) return;
-  try {
-    const res = await callApi('cadastrar_pasta', { caminho: p, nome: n });
-    document.getElementById('newFolderPath').value = '';
-    document.getElementById('newFolderName').value = '';
-    await refreshFoldersDropdown();
-    showToast('Pasta cadastrada: ' + res.folder.name);
-  } catch (err) { showToast(err.message, 'err'); }
-});
-document.getElementById('btnAddAndAudit').addEventListener('click', async () => {
-  const p = document.getElementById('newFolderPath').value.trim();
-  const n = document.getElementById('newFolderName').value.trim();
-  if (!p) return;
-  try {
-    const res = await callApi('cadastrar_pasta', { caminho: p, nome: n });
-    await refreshFoldersDropdown();
-    await selectFolder(res.folder.name, res.folder.path);
-    showTab('live');
-    triggerAudit();
-  } catch (err) { showToast(err.message, 'err'); }
-});
-
-/* ===== CHAVES API & MCP ===== */
 async function refreshTokensAndAi() {
   const ai = await callApi('status_ia');
   document.getElementById('cfgAiProvider').value = ai.provider || 'openrouter';
   document.getElementById('cfgAiModel').value = ai.model || 'openai/gpt-4o-mini';
   document.getElementById('cfgAiStatusText').textContent = ai.configured
-    ? `✅ Configurada (${ai.provider.toUpperCase()} • ${ai.key_prefix} • Modelo: ${ai.model})`
-    : '⚠️ Nenhuma Chave API de IA salva ainda.';
+    ? `✅ Ativa (${ai.provider.toUpperCase()} • ${ai.key_prefix} • Modelo: ${ai.model})`
+    : 'Nenhuma Chave API de IA configurada ainda.';
   document.getElementById('aiStatusHud').textContent = ai.configured ? ai.provider.toUpperCase() : 'OPCIONAL';
   document.getElementById('aiDotHud').className = 'dot ' + (ai.configured ? 'c-green' : 'c-yellow');
 
   const tk = await callApi('listar_tokens');
-  const tb = document.getElementById('tblTokensList');
-  tb.replaceChildren();
+  const tb = document.getElementById('tblTokensList'); tb.replaceChildren();
   (tk.tokens || []).forEach(t => {
     const tr = el('tr');
-    const tdId = el('td'); tdId.appendChild(el('code', '', t.id));
-    tr.append(tdId, el('td', '', t.name), el('td', '', t.prefix), el('td', '', t.scope), el('td', '', t.created_at.slice(0, 19)));
+    const tdI = el('td'); tdI.appendChild(el('code', '', t.id));
+    tr.append(tdI, el('td', '', t.name), el('td', '', t.prefix), el('td', '', t.scope), el('td', '', t.allowed_path || 'Pastas Autorizadas'));
     tb.appendChild(tr);
   });
 
-  const tbAu = document.getElementById('tblAuditCalls');
-  tbAu.replaceChildren();
+  const tbAu = document.getElementById('tblAuditCalls'); tbAu.replaceChildren();
   (tk.audit || []).forEach(a => {
     const tr = el('tr');
-    tr.append(
-      el('td', '', a.timestamp.slice(11, 19)),
-      el('td', '', a.actor),
-      el('td', '', a.channel),
-      el('td', '', a.tool),
-      el('td', '', a.ok ? '✅' : '❌'),
-      el('td', '', a.detail || '')
-    );
+    tr.append(el('td', '', a.timestamp.slice(11, 19)), el('td', '', a.actor), el('td', '', a.channel), el('td', '', a.tool), el('td', '', a.ok ? '✅' : '❌'), el('td', '', a.detail || ''));
     tbAu.appendChild(tr);
   });
 
@@ -1282,30 +1072,29 @@ document.getElementById('btnSaveAiKey').addEventListener('click', async () => {
     });
     document.getElementById('cfgAiKey').value = '';
     await refreshTokensAndAi();
-    showToast('Chave API de IA salva com sucesso!');
+    showToast('Chave API IA salva!');
   } catch (err) { showToast(err.message, 'err'); }
 });
 document.getElementById('btnCreateSntToken').addEventListener('click', async () => {
-  const nm = document.getElementById('newTokName').value.trim() || 'Chave Remota/MCP';
-  const sc = document.getElementById('newTokScope').value;
   try {
-    const res = await callApi('gerar_token', { nome: nm, escopo: sc });
+    const res = await callApi('gerar_token', {
+      nome: document.getElementById('newTokName').value.trim() || 'Chave Escopo',
+      escopo: document.getElementById('newTokScope').value,
+      pasta_permitida: document.getElementById('newTokAllowedPath').value.trim()
+    });
     const box = document.getElementById('newTokSecretBox');
     box.style.display = 'block';
-    box.textContent = 'COPIE AGORA SUA NOVA CHAVE API: ' + res.api_key;
+    box.textContent = 'COPIE AGORA SUA CHAVE API: ' + res.api_key;
     await refreshTokensAndAi();
-    showToast('Nova chave snt_ gerada!');
+    showToast('Chave API gerada!');
   } catch (err) { showToast(err.message, 'err'); }
 });
 
-/* Modal de Chave API */
 document.getElementById('connBtn').addEventListener('click', () => {
   document.getElementById('modalApiKeyInput').value = apiKey;
   document.getElementById('authModal').classList.remove('hidden');
 });
-document.getElementById('btnCloseModal').addEventListener('click', () => {
-  document.getElementById('authModal').classList.add('hidden');
-});
+document.getElementById('btnCloseModal').addEventListener('click', () => document.getElementById('authModal').classList.add('hidden'));
 document.getElementById('btnSaveModalKey').addEventListener('click', async () => {
   apiKey = document.getElementById('modalApiKeyInput').value.trim();
   sessionStorage.setItem('snt_api_key', apiKey);
@@ -1317,15 +1106,6 @@ document.getElementById('btnCopyMyKey').addEventListener('click', () => {
   showToast('Chave API copiada!');
 });
 
-/* Dropdown toggle */
-document.getElementById('domainBtn').addEventListener('click', () => {
-  document.getElementById('domainMenu').classList.toggle('hidden');
-});
-document.addEventListener('click', e => {
-  if (!e.target.closest('.domain-wrap')) document.getElementById('domainMenu').classList.add('hidden');
-});
-
-/* ===== BOOTSTRAP ===== */
 async function bootApp() {
   const boot = await fetch('/api/bootstrap').then(r => r.json());
   document.getElementById('footVer').textContent = boot.version;
@@ -1334,47 +1114,46 @@ async function bootApp() {
     sessionStorage.setItem('snt_api_key', apiKey);
   }
 
-  // Popula Módulos, Regras e Checklist 19 Classes
   const tbT = document.getElementById('tblToolsList'); tbT.replaceChildren();
   boot.tools.forEach(t => {
-    const tr = el('tr');
-    const tdI = el('td'); tdI.appendChild(el('code', '', t.id));
+    const tr = el('tr'); const tdI = el('td'); tdI.appendChild(el('code', '', t.id));
     tr.append(tdI, el('td', '', t.name), el('td', '', 'v' + t.version), el('td', '', t.description));
     tbT.appendChild(tr);
   });
 
   const tbR = document.getElementById('tblRulesList'); tbR.replaceChildren();
   boot.rules.forEach(r => {
-    const tr = el('tr');
-    const tdI = el('td'); tdI.appendChild(el('code', '', r.id));
+    const tr = el('tr'); const tdI = el('td'); tdI.appendChild(el('code', '', r.id));
     tr.append(tdI, el('td', '', r.file));
     tbR.appendChild(tr);
   });
 
   const tbC = document.getElementById('tblChk19'); tbC.replaceChildren();
-  const savedChk = JSON.parse(localStorage.getItem('snt_chk19_v2') || '{}');
+  const savedChk = JSON.parse(localStorage.getItem('snt_chk19_v3') || '{}');
   boot.classes19.forEach(c => {
-    const tr = el('tr');
-    const tdCb = el('td');
+    const tr = el('tr'); const tdCb = el('td');
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!savedChk[c.num];
-    cb.addEventListener('change', () => { savedChk[c.num] = cb.checked; localStorage.setItem('snt_chk19_v2', JSON.stringify(savedChk)); });
+    cb.addEventListener('change', () => { savedChk[c.num] = cb.checked; localStorage.setItem('snt_chk19_v3', JSON.stringify(savedChk)); });
     tdCb.appendChild(cb);
     tr.append(tdCb, el('td', '', String(c.num)), el('td', '', c.title), el('td', '', c.auto), el('td', '', c.desc));
     tbC.appendChild(tr);
   });
 
   try {
-    await refreshFoldersDropdown();
-    await selectFolder(boot.defaultName, boot.defaultTarget);
+    if (boot.defaultTarget) {
+      await applyTargetFolder(boot.defaultTarget);
+    } else {
+      await refreshAuthorizedScope();
+    }
     await refreshReportsHistory();
     await refreshTokensAndAi();
     document.getElementById('connBtn').classList.remove('is-off');
-    document.getElementById('connLabel').textContent = 'API Conectada';
+    document.getElementById('connLabel').textContent = 'API Ativa';
     connectGlobalEventStream();
-    if (boot.autoStart) triggerAudit();
+    if (boot.autoStart && boot.defaultTarget) triggerAudit();
   } catch (err) {
     document.getElementById('connBtn').classList.add('is-off');
-    document.getElementById('connLabel').textContent = 'Autenticar Chave';
+    document.getElementById('connLabel').textContent = 'Conectar API';
     document.getElementById('authModal').classList.remove('hidden');
   }
 }
@@ -1387,7 +1166,7 @@ bootApp();
 
 
 def iniciar_painel(
-    default_target: Path,
+    default_target: Path | None,
     port: int,
     abrir_navegador: bool,
     auto_start: bool,
@@ -1395,10 +1174,11 @@ def iniciar_painel(
     core_runner: list[str],
     host: str = "127.0.0.1",
 ) -> int:
-    default_target = default_target.resolve()
     store = SentinelaStore()
-    if default_target.is_dir():
-        store.add_folder(str(default_target))
+    resolved_default = ""
+    if default_target is not None and default_target.is_dir():
+        resolved_default = str(default_target.resolve())
+        store.add_folder(resolved_default)
 
     bus = LiveEventBus()
     catalog = SentinelaCatalog(
@@ -1463,7 +1243,7 @@ def iniciar_painel(
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/":
-                body = HUD_V2_HTML.encode("utf-8")
+                body = HUD_SCOPED_HTML.encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
@@ -1485,14 +1265,11 @@ def iniciar_painel(
                 return
 
             if parsed.path == "/api/bootstrap":
-                # Entrega localKey apenas se a conexão vier estritamente de loopback (127.0.0.1);
-                # em acesso remoto na rede/VPS exige digitar a chave API snt_ no modal!
                 client_ip = self.client_address[0]
                 is_loopback = client_ip in {"127.0.0.1", "::1"}
                 self._write_json(200, {
                     "version": __version__,
-                    "defaultName": default_target.name or str(default_target),
-                    "defaultTarget": str(default_target),
+                    "defaultTarget": resolved_default,
                     "localKey": store.get_local_admin_key() if is_loopback else "",
                     "rules": rules_info,
                     "tools": tools_info,
@@ -1516,7 +1293,6 @@ def iniciar_painel(
 
                 sub_q = bus.subscribe()
                 try:
-                    # Envia heartbeat periódico para manter conexão viva
                     while True:
                         try:
                             ev = sub_q.get(timeout=15.0)
@@ -1567,9 +1343,8 @@ def iniciar_painel(
                             "capabilities": {"tools": {}},
                             "serverInfo": {"name": "sentinela-hud-mcp", "version": __version__},
                             "instructions": (
-                                "Motor Sentinela MCP conectado ao Painel HUD ao vivo! "
-                                "Ao chamar 'auditar_pasta', o usuário vê toda a execução em tempo real na tela. "
-                                "Após revisar o código pelas 19 classes, chame 'publicar_relatorio_agente' para entregar o parecer final ao cliente no painel."
+                                "Motor Sentinela MCP (Escopo Isolado): é PROIBIDO vasculhar pastas do computador. "
+                                "Opere exclusivamente na pasta autorizada pelo usuário via 'listar_pastas_autorizadas' -> 'auditar_pasta' -> 'publicar_relatorio_agente'."
                             ),
                         },
                     })
@@ -1587,7 +1362,14 @@ def iniciar_painel(
                     tname = str(params.get("name", ""))
                     targs = params.get("arguments") or {}
                     try:
-                        res = catalog.execute(tname, targs, actor=tok["name"], scope=tok["scope"], channel="mcp-http")
+                        res = catalog.execute(
+                            tname,
+                            targs,
+                            actor=tok["name"],
+                            scope=tok["scope"],
+                            channel="mcp-http",
+                            token_allowed_path=tok.get("allowed_path", ""),
+                        )
                         txt = json.dumps(res, indent=2, ensure_ascii=False)
                         self._write_json(200, {
                             "jsonrpc": "2.0",
@@ -1612,12 +1394,24 @@ def iniciar_painel(
                     self._write_json(401, {"ok": False, "erro": "Chave API sem permissão de escrita."})
                     return
                 body = self._read_json_body()
-                caminho = str(body.get("caminho", str(default_target)))
+                caminho = str(body.get("caminho", "")).strip()
                 modo = str(body.get("modo", "completo"))
+                allowed_p = tok.get("allowed_path", "")
+
+                if not caminho or not store.is_path_authorized(Path(caminho), allowed_p):
+                    self._write_json(403, {"ok": False, "erro": "Escopo Negado: defina/autorize a pasta antes de escanear."})
+                    return
 
                 def _bg() -> None:
                     try:
-                        catalog.execute("auditar_pasta", {"caminho": caminho, "modo": modo}, actor="Painel HUD", scope="escrita", channel="hud-ui")
+                        catalog.execute(
+                            "auditar_pasta",
+                            {"caminho": caminho, "modo": modo},
+                            actor="Painel HUD",
+                            scope="escrita",
+                            channel="hud-ui",
+                            token_allowed_path=allowed_p,
+                        )
                     except Exception as exc:
                         bus.publish({"type": "log", "level": "err", "line": f"Erro na auditoria: {exc}"})
 
@@ -1634,7 +1428,14 @@ def iniciar_painel(
                 tname = parsed.path[len("/api/"):].strip("/")
                 try:
                     args = self._read_json_body()
-                    res = catalog.execute(tname, args, actor=tok["name"], scope=tok["scope"], channel="rest")
+                    res = catalog.execute(
+                        tname,
+                        args,
+                        actor=tok["name"],
+                        scope=tok["scope"],
+                        channel="rest",
+                        token_allowed_path=tok.get("allowed_path", ""),
+                    )
                     self._write_json(200, {"ok": True, "dados": res})
                 except PermissionError as exc:
                     self._write_json(403, {"ok": False, "erro": str(exc)})
@@ -1648,9 +1449,11 @@ def iniciar_painel(
     url = f"http://{host if host != '0.0.0.0' else '127.0.0.1'}:{port}"
     admin_key = store.get_local_admin_key()
     print("=" * 76)
-    print(f"🛡️  SENTINELA AI — HUD GRÁFICO + GERENCIADOR DE PASTAS + MCP v{__version__}")
+    print(f"🛡️  SENTINELA AI — ESCOPO ISOLADO + HUD AO VIVO + MCP v{__version__}")
     print(f"📡 Painel HUD:   {url}")
     print(f"🔌 Servidor MCP: {url}/mcp  (ou via stdio: sentinela mcp)")
+    if resolved_default:
+        print(f"🎯 Pasta Alvo:   {resolved_default}")
     if admin_key:
         print(f"🔑 Chave API:    {admin_key}")
     print("=" * 76)
