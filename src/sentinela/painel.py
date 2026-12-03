@@ -252,10 +252,18 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
       </div>
     </div>
 
-    <div class="target-bar" title="Informe apenas a pasta que você deseja escanear (o Sentinela nunca vasculha outras pastas)">
-      <span style="color:var(--cyan-2);font-weight:700;padding-left:4px">🎯 PASTA ALVO:</span>
+    <div class="target-bar" title="Informe a pasta local OU o domínio do site autorizado (o Sentinela nunca vasculha outras pastas nem ataca sites)">
+      <select class="hud-select" id="targetKindSelect" style="height:36px;min-width:0">
+        <option value="pasta">📁 Pasta Local</option>
+        <option value="dominio">🌐 Domínio Online</option>
+      </select>
+      <span style="color:var(--cyan-2);font-weight:700;padding-left:4px" id="targetKindLabel">🎯 PASTA ALVO:</span>
       <input type="text" id="targetPathInput" class="target-input" placeholder="Cole aqui o caminho exato da pasta para escanear...">
       <button type="button" class="hud-btn hud-btn--ghost hud-btn--sm" id="btnApplyTarget">Definir Pasta</button>
+      <button type="button" class="hud-btn hud-btn--ghost hud-btn--sm hidden" id="btnOpenDomainVerify" title="Gerar token ou validar posse via DNS TXT, /.well-known ou Meta Tag">🔐 Posse (3 Métodos)</button>
+      <label id="domainAuthWrap" class="hidden" style="display:flex;align-items:center;gap:6px;font-size:14px;color:var(--yellow);white-space:nowrap">
+        <input type="checkbox" id="domainAuthCheck"> Autorizado
+      </label>
     </div>
 
     <div class="top-right">
@@ -457,6 +465,47 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
           </table>
         </div>
       </article>
+
+      <article class="panel panel--green">
+        <h2 class="panel-title">🌐 Comprovação de Posse de Domínio (3 Métodos: DNS TXT • .well-known • Meta Tag)</h2>
+        <p class="about-p">Para comprovar tecnicamente que o cliente autorizou a auditoria do site (padrão Google Search Console / Let's Encrypt), gere o token abaixo e peça para ele publicar em <strong>qualquer um dos 3 métodos</strong>:</p>
+        <div class="hud-form">
+          <div class="hud-field" style="flex:1;min-width:280px">
+            <label>Domínio / URL do Cliente</label>
+            <input class="hud-input" id="domVerifyInput" placeholder="https://sitedocliente.com.br">
+          </div>
+          <div class="hud-field">
+            <label>Método de Validação</label>
+            <select class="hud-select" id="domVerifyMethod">
+              <option value="auto">Automático (Testar os 3)</option>
+              <option value="dns_txt">1. Registro DNS TXT</option>
+              <option value="well_known">2. Arquivo /.well-known</option>
+              <option value="meta_tag">3. Meta Tag HTML</option>
+            </select>
+          </div>
+          <button class="hud-btn hud-btn--ghost" type="button" id="btnGenDomChallenge">🔑 Gerar Token &amp; Instruções</button>
+          <button class="hud-btn hud-btn--ok" type="button" id="btnCheckDomVerify">✅ Validar Posse Agora</button>
+        </div>
+
+        <div id="domInstructionsBox" class="hidden" style="margin-top:14px;display:grid;gap:10px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div class="sub" id="domChallengeHeader">—</div>
+            <span class="tag tag--info" id="domChallengeBadge">AGUARDANDO</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px" id="domThreeCards"></div>
+          <div id="domCheckResultLog" class="code-box hidden"></div>
+        </div>
+      </article>
+
+      <article class="panel">
+        <h2 class="panel-title">Domínios Registrados &amp; Status de Comprovação</h2>
+        <div class="table-wrap">
+          <table class="hud-table">
+            <thead><tr><th>Domínio</th><th>Token</th><th>Status / Método</th><th>Validado em</th><th>Ações</th></tr></thead>
+            <tbody id="tblVerifiedDomains"></tbody>
+          </table>
+        </div>
+      </article>
     </div>
 
     <!-- ==================== ABA 4: CHAVES API & SERVIDOR MCP ==================== -->
@@ -622,7 +671,7 @@ function showTab(tabId) {
     else a.removeAttribute('aria-current');
   });
   if (tabId === 'report') document.getElementById('repNotifBadge').classList.add('hidden');
-  if (tabId === 'scope') refreshAuthorizedScope();
+  if (tabId === 'scope') { refreshAuthorizedScope(); refreshVerifiedDomains(); }
   if (tabId === 'config') refreshTokensAndAi();
 }
 document.querySelectorAll('.side a[data-tab]').forEach(a => {
@@ -729,12 +778,32 @@ document.getElementById('btnAddAndAudit').addEventListener('click', async () => 
 });
 
 async function triggerAudit() {
+  const kind = document.getElementById('targetKindSelect').value;
+  const mode = document.getElementById('scanModeSelect').value;
+  if (kind === 'dominio') {
+    const url = document.getElementById('targetPathInput').value.trim();
+    if (!url) { showToast('Informe o domínio/URL do site.', 'err'); return; }
+    const manualChecked = document.getElementById('domainAuthCheck').checked;
+    document.getElementById('btnRunAudit').disabled = true;
+    try {
+      const res = await fetch('/api/start_async_domain_audit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
+        body: JSON.stringify({ url, autorizado: manualChecked, modo: mode })
+      });
+      const j = await res.json();
+      if (!res.ok || j.ok === false) throw new Error(j.erro || 'Falha ao iniciar');
+    } catch (err) {
+      document.getElementById('btnRunAudit').disabled = false;
+      showToast(err.message, 'err');
+    }
+    return;
+  }
   const inputVal = document.getElementById('targetPathInput').value.trim();
   if (inputVal && inputVal !== selectedPath) {
     await applyTargetFolder(inputVal);
   }
   if (!selectedPath) { showToast('Informe o caminho da pasta alvo primeiro.', 'err'); return; }
-  const mode = document.getElementById('scanModeSelect').value;
   document.getElementById('btnRunAudit').disabled = true;
   try {
     const res = await fetch('/api/start_async_audit', {
@@ -751,6 +820,167 @@ async function triggerAudit() {
 }
 document.getElementById('btnRunAudit').addEventListener('click', triggerAudit);
 
+function applyKindUi() {
+  const kind = document.getElementById('targetKindSelect').value;
+  const isDom = kind === 'dominio';
+  document.getElementById('targetKindLabel').textContent = isDom ? '🌐 DOMÍNIO:' : '🎯 PASTA ALVO:';
+  document.getElementById('targetPathInput').placeholder = isDom
+    ? 'https://sitedocliente.com.br (auditoria passiva, sem ataques)'
+    : 'Cole aqui o caminho exato da pasta para escanear...';
+  document.getElementById('btnApplyTarget').classList.toggle('hidden', isDom);
+  document.getElementById('btnOpenDomainVerify').classList.toggle('hidden', !isDom);
+  document.getElementById('domainAuthWrap').classList.toggle('hidden', !isDom);
+  document.getElementById('btnRunAudit').textContent = isDom ? '▶ Auditar Site' : '▶ Escanear Pasta';
+  document.getElementById('targetPathInput').value = isDom ? '' : (selectedPath || '');
+}
+document.getElementById('targetKindSelect').addEventListener('change', applyKindUi);
+document.getElementById('btnOpenDomainVerify').addEventListener('click', () => {
+  const typed = document.getElementById('targetPathInput').value.trim();
+  if (typed) document.getElementById('domVerifyInput').value = typed;
+  showTab('scope');
+});
+
+function renderDomainInstructions(data) {
+  const box = document.getElementById('domInstructionsBox');
+  box.classList.remove('hidden');
+  const rec = data.record || {};
+  const inst = data.instructions || {};
+  document.getElementById('domChallengeHeader').textContent =
+    `Domínio: ${rec.hostname || data.hostname} • Token: ${rec.token || ''}`;
+  const badge = document.getElementById('domChallengeBadge');
+  badge.textContent = rec.verified ? ('✅ COMPROVADO VIA ' + rec.verified_method) : '⏳ AGUARDANDO PUBLICAÇÃO';
+  badge.className = 'tag ' + (rec.verified ? 'tag--ok' : 'tag--warn');
+
+  const cards = document.getElementById('domThreeCards');
+  cards.replaceChildren();
+  const defs = [
+    {
+      title: inst.dns_txt.titulo,
+      meta: `Tipo TXT em ${inst.dns_txt.host} (ou ${inst.dns_txt.host_alternativo})`,
+      copyVal: inst.dns_txt.valor
+    },
+    {
+      title: inst.well_known.titulo,
+      meta: `Publicar em ${inst.well_known.url}`,
+      copyVal: inst.well_known.conteudo
+    },
+    {
+      title: inst.meta_tag.titulo,
+      meta: `Colar no <head> de ${inst.meta_tag.url}`,
+      copyVal: inst.meta_tag.tag
+    }
+  ];
+  defs.forEach(d => {
+    const card = el('div', 'kpi-card');
+    card.style.display = 'flex';
+    card.style.flexDirection = 'column';
+    card.style.gap = '6px';
+    const h = el('strong', '', d.title);
+    h.style.fontSize = '17px';
+    const m = el('small', '', d.meta);
+    const pre = el('pre', 'code-box', d.copyVal);
+    pre.style.margin = '0';
+    pre.style.padding = '8px';
+    pre.style.fontSize = '12.5px';
+    const btnC = el('button', 'hud-btn hud-btn--ghost hud-btn--sm', '📋 Copiar');
+    btnC.type = 'button';
+    btnC.addEventListener('click', () => {
+      navigator.clipboard.writeText(d.copyVal);
+      showToast('Valor copiado para enviar ao cliente!');
+    });
+    card.append(h, m, pre, btnC);
+    cards.appendChild(card);
+  });
+}
+
+async function refreshVerifiedDomains() {
+  try {
+    const data = await callApi('listar_dominios_verificados');
+    const tbody = document.getElementById('tblVerifiedDomains');
+    tbody.replaceChildren();
+    const list = data.domains || [];
+    if (!list.length) {
+      const tr = el('tr');
+      const td = el('td', 'empty-row', 'Nenhum domínio registrado ainda. Gere um token acima para enviar ao cliente.');
+      td.colSpan = 5; tr.appendChild(td); tbody.appendChild(tr);
+      return;
+    }
+    list.forEach(d => {
+      const tr = el('tr');
+      const tdH = el('td'); tdH.appendChild(el('code', '', d.hostname));
+      const tdT = el('td'); tdT.appendChild(el('code', '', (d.token || '').slice(0, 18) + '...'));
+      const tdS = el('td');
+      tdS.appendChild(el('span', 'tag ' + (d.verified ? 'tag--ok' : 'tag--warn'), d.verified ? ('✅ ' + d.verified_method) : '⏳ Pendente'));
+      const tdAt = el('td', '', d.verified_at ? d.verified_at.slice(0, 19).replace('T', ' ') : '—');
+      const tdA = el('td');
+      const bIns = el('button', 'hud-btn hud-btn--ghost hud-btn--sm', '🔑 Instruções');
+      bIns.type = 'button'; bIns.style.marginRight = '6px';
+      bIns.addEventListener('click', async () => {
+        document.getElementById('domVerifyInput').value = 'https://' + d.hostname;
+        const r = await callApi('gerar_verificacao_dominio', { url: 'https://' + d.hostname });
+        renderDomainInstructions(r);
+      });
+      const bVal = el('button', 'hud-btn hud-btn--ghost hud-btn--sm', '✅ Validar');
+      bVal.type = 'button'; bVal.style.marginRight = '6px';
+      bVal.addEventListener('click', async () => {
+        document.getElementById('domVerifyInput').value = 'https://' + d.hostname;
+        await runDomainVerifyCheck();
+      });
+      const bAud = el('button', 'hud-btn hud-btn--ok hud-btn--sm', '▶ Auditar');
+      bAud.type = 'button'; bAud.style.marginRight = '6px';
+      bAud.addEventListener('click', async () => {
+        document.getElementById('targetKindSelect').value = 'dominio';
+        applyKindUi();
+        document.getElementById('targetPathInput').value = 'https://' + d.hostname;
+        if (d.verified) document.getElementById('domainAuthCheck').checked = true;
+        showTab('live');
+        await triggerAudit();
+      });
+      const bDel = el('button', 'hud-btn hud-btn--danger hud-btn--sm', 'Remover');
+      bDel.type = 'button';
+      bDel.addEventListener('click', async () => {
+        await callApi('remover_dominio', { hostname: d.hostname });
+        refreshVerifiedDomains();
+      });
+      tdA.append(bIns, bVal, bAud, bDel);
+      tr.append(tdH, tdT, tdS, tdAt, tdA);
+      tbody.appendChild(tr);
+    });
+  } catch (_) {}
+}
+
+document.getElementById('btnGenDomChallenge').addEventListener('click', async () => {
+  const url = document.getElementById('domVerifyInput').value.trim();
+  if (!url) { showToast('Informe o domínio do cliente.', 'err'); return; }
+  try {
+    const res = await callApi('gerar_verificacao_dominio', { url });
+    renderDomainInstructions(res);
+    document.getElementById('domCheckResultLog').classList.add('hidden');
+    await refreshVerifiedDomains();
+    showToast('Token gerado! Envie um dos 3 métodos ao cliente.');
+  } catch (err) { showToast(err.message, 'err'); }
+});
+
+async function runDomainVerifyCheck() {
+  const url = document.getElementById('domVerifyInput').value.trim();
+  const metodo = document.getElementById('domVerifyMethod').value;
+  if (!url) { showToast('Informe o domínio para validar.', 'err'); return; }
+  const btn = document.getElementById('btnCheckDomVerify');
+  btn.disabled = true; btn.textContent = '⏳ Verificando...';
+  try {
+    const res = await callApi('verificar_posse_dominio', { url, metodo });
+    renderDomainInstructions(res);
+    const logEl = document.getElementById('domCheckResultLog');
+    logEl.classList.remove('hidden');
+    logEl.textContent = (res.checked_methods || []).map(c => `${c.ok ? '✅' : '❌'} [${c.metodo}] ${c.detalhe}`).join('\n');
+    await refreshVerifiedDomains();
+    if (res.verified) showToast('Posse comprovada via ' + res.method + '!');
+    else showToast('Token ainda não detectado nos 3 métodos.', 'err');
+  } catch (err) { showToast(err.message, 'err'); }
+  finally { btn.disabled = false; btn.textContent = '✅ Validar Posse Agora'; }
+}
+document.getElementById('btnCheckDomVerify').addEventListener('click', runDomainVerifyCheck);
+
 function renderReportView(rep) {
   if (!rep) return;
   currentReport = rep;
@@ -765,17 +995,25 @@ function renderReportView(rep) {
     c.append(el('small', '', lbl), st);
     strip.appendChild(c);
   };
+  const isDomRep = rep.scan_kind === 'dominio';
   addKpi('Nota de Segurança', rep.grade);
-  addKpi('Arquivos Analisados', rep.files_count);
-  addKpi('Regras Executadas', rep.rules_executed);
+  addKpi(isDomRep ? 'Ativos Públicos (HTML/JS)' : 'Arquivos Analisados', rep.files_count);
+  addKpi(isDomRep ? 'Checagens Executadas' : 'Regras Executadas', rep.rules_executed);
   addKpi('Vulnerabilidades', rep.findings_count, rep.findings_count === 0 && rep.status !== 'pasta_vazia' ? 'var(--green)' : 'var(--red)');
-  addKpi('Testes / Sintaxe', rep.tests_passed + ' OK');
+  addKpi(isDomRep ? 'Controles Aprovados' : 'Testes / Sintaxe', rep.tests_passed + ' OK');
   area.appendChild(strip);
 
   const pExec = el('article', 'panel');
   pExec.appendChild(el('h2', 'panel-title', 'Relatório Final — ' + rep.target_name + ' (' + rep.created_at_br + ')'));
-  pExec.appendChild(el('p', 'about-p', 'Pasta Escolhida: ' + rep.target_path + ' • Stack: ' + rep.stack_summary + ' • Executado por: ' + rep.author));
+  pExec.appendChild(el('p', 'about-p', (isDomRep ? 'Domínio Auditado: ' : 'Pasta Escolhida: ') + rep.target_path + ' • Stack: ' + rep.stack_summary + ' • Executado por: ' + rep.author));
   pExec.appendChild(el('p', 'about-p', rep.executive_summary));
+  if (isDomRep) {
+    const verTxt = rep.verification_status === 'comprovada'
+      ? `✅ Comprovação Técnica de Posse: VALIDADA via ${rep.verification_method} (${rep.verification_token_prefix || ''} • ${rep.verification_at || ''})`
+      : '☑️ Autorização: Declaração Manual do Operador (para selo técnico no PDF, valide DNS TXT, /.well-known ou Meta Tag na aba Escopo).';
+    pExec.appendChild(el('p', 'about-p', verTxt));
+    pExec.appendChild(el('p', 'about-p', '🛡️ Modo Não-Intrusivo: este diagnóstico comprova fatos públicos entregues pelo servidor e DNS (TLS, cabeçalhos, cookies, CORS, SPF/DMARC, HTML e JavaScript público analisado pelo Motor SAST) sem disparar ataques ou payloads. Falhas internas de backend (SQLi, IDOR autenticado, lógica de negócio) exigem a auditoria complementar da Pasta do Código-Fonte.'));
+  }
   if (rep.ai_executive_notes) {
     pExec.appendChild(el('h3', 'panel-title', 'Parecer Técnico & Plano de Ação (Agente MCP / IA)'));
     pExec.appendChild(el('pre', 'code-box', rep.ai_executive_notes));
@@ -882,7 +1120,15 @@ function connectGlobalEventStream() {
 
     if (msg.type === 'audit_begin') {
       liveFindingsCount = 0;
-      selectedPath = msg.target;
+      const isDomScan = msg.scan_kind === 'dominio';
+      if (isDomScan) {
+        document.getElementById('targetKindSelect').value = 'dominio';
+        applyKindUi();
+      } else {
+        selectedPath = msg.target;
+        document.getElementById('targetKindSelect').value = 'pasta';
+        applyKindUi();
+      }
       document.getElementById('targetPathInput').value = msg.target;
       document.getElementById('footPathText').textContent = msg.target;
       document.getElementById('btnOpenReportHero').classList.add('hidden');
@@ -893,7 +1139,7 @@ function connectGlobalEventStream() {
 
       document.getElementById('heroBox').classList.add('is-scanning');
       document.getElementById('heroBanner').className = 'banner';
-      document.getElementById('heroBannerTitle').textContent = 'ESCANEANDO PASTA';
+      document.getElementById('heroBannerTitle').textContent = isDomScan ? 'AUDITANDO SITE' : 'ESCANEANDO PASTA';
       document.getElementById('heroBannerSub').textContent = `${msg.target_name} (por ${msg.actor})`;
       document.getElementById('hudRealFilesCount').textContent = String(msg.inspection.code_files_count);
       document.getElementById('hudRealStackText').textContent = msg.inspection.stack_summary;
@@ -1008,6 +1254,12 @@ function connectGlobalEventStream() {
       document.getElementById('repNotifBadge').classList.remove('hidden');
       refreshReportsHistory(rep.id);
       refreshAuthorizedScope();
+    }
+    else if (msg.type === 'audit_failed') {
+      clearInterval(timerInt);
+      document.getElementById('btnRunAudit').disabled = false;
+      document.getElementById('heroBox').classList.remove('is-scanning');
+      showToast(msg.erro || 'Falha durante a auditoria.', 'err');
     }
     else if (msg.type === 'report_updated') {
       renderReportView(msg.report);
@@ -1385,6 +1637,48 @@ def iniciar_painel(
                     return
 
                 self._write_json(200, {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "Method not found"}})
+                return
+
+            # ─── DISPARO ASSÍNCRONO DE AUDITORIA DE DOMÍNIO (NÃO-INTRUSIVA) ──
+            if parsed.path == "/api/start_async_domain_audit":
+                tok = self._auth_bearer()
+                if not tok or tok["scope"] != "escrita":
+                    self._write_json(401, {"ok": False, "erro": "Chave API sem permissão de escrita."})
+                    return
+                if tok.get("allowed_path"):
+                    self._write_json(403, {"ok": False, "erro": "Esta chave API está travada a uma pasta local."})
+                    return
+                body = self._read_json_body()
+                url_alvo = str(body.get("url", "")).strip()
+                try:
+                    from sentinela.domain_auditor import normalizar_e_validar_dominio
+                    norm_dom = normalizar_e_validar_dominio(url_alvo)
+                except (ValueError, PermissionError) as exc:
+                    self._write_json(400, {"ok": False, "erro": str(exc)})
+                    return
+                dom_rec = store.get_domain_record(norm_dom["hostname"])
+                ja_verificado = bool(dom_rec and dom_rec.get("verified"))
+                autorizado_manual = bool(body.get("autorizado"))
+                if not autorizado_manual and not ja_verificado:
+                    self._write_json(403, {"ok": False, "erro": "Valide a posse do domínio (DNS TXT / .well-known / Meta Tag em '🔐 Posse') ou marque a caixa Autorizado."})
+                    return
+                modo_d = str(body.get("modo", "completo"))
+
+                def _bg_dom() -> None:
+                    try:
+                        catalog.execute(
+                            "auditar_dominio",
+                            {"url": url_alvo, "autorizado": autorizado_manual or ja_verificado, "modo": modo_d},
+                            actor="Painel HUD",
+                            scope="escrita",
+                            channel="hud-ui",
+                        )
+                    except Exception as exc:
+                        bus.publish({"type": "log", "level": "err", "line": f"Erro na auditoria do domínio: {exc}"})
+                        bus.publish({"type": "audit_failed", "erro": str(exc)})
+
+                threading.Thread(target=_bg_dom, daemon=True).start()
+                self._write_json(202, {"ok": True, "started": True})
                 return
 
             # ─── DISPARO ASSÍNCRONO DA UI PARA STREAMING AO VIVO ─────────────

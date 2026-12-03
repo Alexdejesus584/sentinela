@@ -93,6 +93,9 @@ Comandos Principais:
   sentinela painel [PASTA_ALVO] [OPÇÕES]   (Abre o HUD Gráfico + Gerenciador de Pastas + Servidor MCP HTTP /mcp)
   sentinela mcp                            (Inicia Servidor MCP via STDIO para Claude, Antigravity, Cursor)
   sentinela auditar [PASTA_ALVO] [OPÇÕES]  (Roda Pipeline Completo: Motor SAST + Todas as Ferramentas Pluggadas)
+  sentinela dominio token <URL>            (Gera token de posse para o cliente: DNS TXT, .well-known ou Meta Tag)
+  sentinela dominio verificar <URL>        (Valida a posse do domínio via DNS TXT, /.well-known ou Meta Tag)
+  sentinela dominio <URL> [--autorizado]   (Auditoria externa NÃO-INTRUSIVA do site: TLS, Headers, Cookies, CORS, SPF/DMARC, SAST em JS público)
   sentinela scan [PASTA_ALVO] [OPÇÕES]     (Roda o Motor SAST com Regras do Sentinela + todas as flags padrão)
   sentinela <PASTA_ALVO>                   (Atalho direto para scan)
 
@@ -458,6 +461,160 @@ def _cmd_painel(args: list[str]) -> int:
     )
 
 
+def _cmd_dominio(args: list[str]) -> int:
+    """Auditoria externa não-intrusiva + verificação de posse por domínio/URL (DNS TXT, .well-known, Meta Tag)."""
+    from sentinela.domain_auditor import (
+        executar_auditoria_dominio,
+        gerar_desafio_dominio,
+        normalizar_e_validar_dominio,
+        verificar_posse_dominio,
+    )
+    from sentinela.storage_state import SentinelaStore
+
+    _print_banner()
+    store = SentinelaStore()
+
+    if not args:
+        print(
+            "Uso:\n"
+            "  sentinela dominio token <https://site.com.br>              (Gera token e instruções dos 3 métodos)\n"
+            "  sentinela dominio verificar <https://site.com.br>          (Valida posse: DNS TXT / .well-known / Meta Tag)\n"
+            "  sentinela dominio <https://site.com.br> [--autorizado]     (Executa auditoria não-intrusiva)",
+            file=sys.stderr,
+        )
+        return 1
+
+    sub = args[0].lower()
+    if sub in {"token", "desafio", "gerar-token"}:
+        if len(args) < 2:
+            print("Uso: sentinela dominio token <https://site.com.br>", file=sys.stderr)
+            return 1
+        try:
+            res = gerar_desafio_dominio(args[1], store)
+        except (ValueError, PermissionError) as exc:
+            print(f"[SENTINELA ERRO] {exc}", file=sys.stderr)
+            return 2
+        inst = res["instructions"]
+        rec = res["record"]
+        print(f"🔐 Domínio: {res['hostname']}  |  Status: {'✅ COMPROVADO (' + rec['verified_method'] + ')' if rec.get('verified') else '⏳ AGUARDANDO CLIENTE'}")
+        print(f"🔑 Token:   {rec['token']}\n")
+        print("Envie UMA das 3 opções abaixo para o dono do domínio comprovar autorização:\n")
+        print(f"  {inst['dns_txt']['titulo']}")
+        print(f"    Tipo:  TXT")
+        print(f"    Host:  {inst['dns_txt']['host']}  (ou {inst['dns_txt']['host_alternativo']})")
+        print(f"    Valor: {inst['dns_txt']['valor']}\n")
+        print(f"  {inst['well_known']['titulo']}")
+        print(f"    URL:      {inst['well_known']['url']}")
+        print(f"    Conteúdo: {inst['well_known']['conteudo']}\n")
+        print(f"  {inst['meta_tag']['titulo']}")
+        print(f"    Página: {inst['meta_tag']['url']}")
+        print(f"    Tag:    {inst['meta_tag']['tag']}\n")
+        print(f"👉 Depois que o cliente publicar, valide com: sentinela dominio verificar {res['hostname']}")
+        return 0
+
+    if sub in {"verificar", "validar", "verify"}:
+        if len(args) < 2:
+            print("Uso: sentinela dominio verificar <https://site.com.br> [--metodo auto|dns_txt|well_known|meta_tag]", file=sys.stderr)
+            return 1
+        target_url = args[1]
+        metodo = "auto"
+        for idx, a in enumerate(args[2:], start=2):
+            if a in {"--metodo", "-m"} and idx + 1 < len(args):
+                metodo = args[idx + 1]
+            elif a.startswith("--metodo="):
+                metodo = a.split("=", 1)[1]
+        try:
+            res = verificar_posse_dominio(target_url, store, metodo=metodo)
+        except (ValueError, PermissionError) as exc:
+            print(f"[SENTINELA ERRO] {exc}", file=sys.stderr)
+            return 2
+        for chk in res.get("checked_methods", []):
+            icon = "✅" if chk.get("ok") else "❌"
+            print(f"  {icon} [{chk.get('metodo')}] {chk.get('detalhe')}")
+        if res.get("verified"):
+            print(f"\n✅ POSSE COMPROVADA via {res['method']}! Agora você pode rodar: sentinela dominio {target_url}")
+            return 0
+        print("\n⏳ Posse ainda não detectada. Gere/revise as instruções com: sentinela dominio token " + target_url)
+        return 1
+
+    url = ""
+    autorizado = False
+    exigir_comprovacao = False
+    modo = "completo"
+    output_file: str | None = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in {"--autorizado", "--autorizo", "-y"}:
+            autorizado = True
+        elif a in {"--exigir-comprovacao", "--strict"}:
+            exigir_comprovacao = True
+        elif a == "--rapido":
+            modo = "rapido"
+        elif a in {"-o", "--output"} and i + 1 < len(args):
+            output_file = args[i + 1]
+            i += 1
+        elif not a.startswith("-") and not url:
+            url = a
+        i += 1
+
+    if not url:
+        print("Uso: sentinela dominio <https://site.com.br> [--autorizado] [--exigir-comprovacao] [--rapido] [-o relatorio.md]", file=sys.stderr)
+        return 1
+
+    # Verifica se já há posse comprovada tecnicamente para não exigir --autorizado manual
+    try:
+        norm = normalizar_e_validar_dominio(url)
+        rec_exist = store.get_domain_record(norm["hostname"])
+        ja_verificado = bool(rec_exist and rec_exist.get("verified"))
+    except (ValueError, PermissionError) as exc:
+        print(f"[SENTINELA ERRO] {exc}", file=sys.stderr)
+        return 2
+
+    if not autorizado and not ja_verificado:
+        print(
+            "[SENTINELA] Este domínio ainda não teve a posse validada (DNS TXT / .well-known / Meta Tag).\n"
+            f"👉 Para gerar o token de autorização para o cliente: sentinela dominio token {norm['hostname']}\n"
+            "👉 Ou confirme declaração manual passando a flag: --autorizado",
+            file=sys.stderr,
+        )
+        return 2
+
+    class _ConsoleBus:
+        def publish(self, ev: dict) -> None:
+            t = ev.get("type")
+            if t == "log":
+                print(ev.get("line", ""))
+            elif t == "stage_update" and ev.get("status") != "run":
+                print(f"   ↳ [{ev.get('id')}] {ev.get('badge')}")
+            sys.stdout.flush()
+
+    try:
+        rep = executar_auditoria_dominio(
+            raw_url=url,
+            autorizado=autorizado or ja_verificado,
+            mode=modo,
+            actor="CLI",
+            custom_rule_files=_collect_custom_rule_files(),
+            core_runner=_find_core_runner(),
+            store=store,
+            bus=_ConsoleBus(),
+            exigir_comprovacao=exigir_comprovacao,
+        )
+    except (ValueError, PermissionError) as exc:
+        print(f"[SENTINELA ERRO] {exc}", file=sys.stderr)
+        return 2
+
+    print("\n" + "=" * 72)
+    print(f"🌐 {rep['target_path']} → Nota {rep['grade']} • {rep['findings_count']} achado(s) • {rep['tests_passed']} controles OK")
+    if rep.get("verification_status") == "comprovada":
+        print(f"🔐 Posse Comprovada: {rep.get('verification_method')} ({rep.get('verification_token_prefix')})")
+    if output_file:
+        Path(output_file).write_text(rep["markdown"], encoding="utf-8")
+        print(f"📄 Relatório salvo em: {Path(output_file).resolve()}")
+    return 0 if rep["findings_count"] == 0 else 1
+
+
 def _cmd_mcp() -> int:
     from sentinela.mcp_stdio import run_mcp_stdio
 
@@ -498,6 +655,8 @@ def main() -> None:
         sys.exit(_cmd_testar())
     if cmd == "auditar":
         sys.exit(_cmd_auditar(argv[1:]))
+    if cmd in {"dominio", "domain", "site", "url"}:
+        sys.exit(_cmd_dominio(argv[1:]))
     if cmd == "scan":
         sys.exit(_cmd_scan(argv[1:]))
 

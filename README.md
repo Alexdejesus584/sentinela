@@ -56,6 +56,14 @@ sentinela auditar <caminho-da-pasta>
 sentinela auditar <caminho-da-pasta> --completo
 ```
 
+### 1B. Auditoria Externa Não-Intrusiva por Domínio & Posse (3 Métodos)
+Diagnostica a superfície pública de sites autorizados (**TLS/SSL, HTTP Security Headers, Cookies, CORS, DNS SPF/DMARC, HTML/SRI e SAST nos scripts JS públicos**) sem ataques/payloads e com comprovação técnica de posse via **DNS TXT**, **Arquivo `/.well-known/sentinela-verify.txt`** ou **Meta Tag `<head>`**:
+```bash
+sentinela dominio token https://sitedocliente.com.br      # Gera token e instruções dos 3 métodos
+sentinela dominio verificar https://sitedocliente.com.br  # Valida posse automaticamente (3 métodos)
+sentinela dominio https://sitedocliente.com.br            # Audita e carimba a prova no Relatório
+```
+
 ### 2. Scanner SAST (`sentinela scan` — aceita todas as flags e configurações padrão)
 ```bash
 sentinela scan <caminho-da-pasta>

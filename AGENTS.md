@@ -47,3 +47,17 @@ Todo agente deve saber que o Sentinela possui **Interface Gráfica em Tempo Real
    - Em seguida, o agente faz a leitura manual das classes lógicas (`sentinela checklist` — 19 classes) e chama a ferramenta MCP **`publicar_relatorio_agente`** (`{"parecer_markdown": "...", "nota_revisada": "..."}`) para gravar o **Relatório Final revisado** direto na aba **Relatório** do HUD (pronto para o usuário imprimir em PDF ou baixar em Markdown/JSON para o cliente!).
 
 4. **Abrir `http://127.0.0.1:8787` (ou a porta escolhida)** no navegador para o usuário acompanhar a execução em tempo real e visualizar o Relatório Final.
+
+---
+
+## 4. Auditoria Externa Não-Intrusiva por Domínio + Comprovação de Posse (3 Métodos)
+
+O Sentinela também permite auditar a **superfície externa pública** de sites autorizados (`TLS/SSL`, `HTTP Security Headers`, `Cookies`, `CORS`, `DNS SPF/DMARC`, `HTML/SRI` e `SAST` nos scripts JS públicos) **sem ataques ou payloads**, com validação técnica de posse pelos 3 métodos padrão de mercado:
+1. **DNS TXT:** `sentinela-verification=<token>`
+2. **Arquivo HTTP:** `https://<dominio>/.well-known/sentinela-verify.txt`
+3. **Meta Tag HTML:** `<meta name="sentinela-verification" content="<token>">`
+
+Ferramentas MCP / CLI correspondentes:
+- `gerar_verificacao_dominio` (`sentinela dominio token <url>`)
+- `verificar_posse_dominio` (`sentinela dominio verificar <url> [--metodo auto|dns_txt|well_known|meta_tag]`)
+- `auditar_dominio` (`sentinela dominio <url> [--autorizado]`) — carimba automaticamente a prova técnica de posse no Relatório Final do cliente.

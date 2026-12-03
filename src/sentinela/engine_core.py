@@ -26,6 +26,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sentinela import __version__
+from sentinela.domain_auditor import (
+    _montar_markdown_relatorio_dominio,
+    executar_auditoria_dominio,
+    gerar_desafio_dominio,
+    verificar_posse_dominio,
+)
 from sentinela.storage_state import SentinelaStore
 from sentinela.tools import descobrir_ferramentas
 
@@ -772,7 +778,10 @@ def chamar_ia_relatorio(store: SentinelaStore, report: dict[str, Any]) -> str:
         raise ValueError(f"Falha ao conectar na API de IA: {exc}") from exc
 
     report["ai_executive_notes"] = texto
-    report["markdown"] = _montar_markdown_relatorio(report)
+    if report.get("scan_kind") == "dominio":
+        report["markdown"] = _montar_markdown_relatorio_dominio(report)
+    else:
+        report["markdown"] = _montar_markdown_relatorio(report)
     store.save_report(report)
     return texto
 
@@ -844,6 +853,62 @@ class SentinelaCatalog:
                         "modo": {"type": "string", "description": "completo (padrão) ou rapido"},
                     },
                     "required": ["caminho"],
+                },
+            },
+            {
+                "name": "gerar_verificacao_dominio",
+                "description": "Gera um token único de autorização de posse de domínio e as instruções prontas dos 3 métodos (1. DNS TXT, 2. /.well-known/sentinela-verify.txt, 3. Meta Tag HTML) para o cliente comprovar autorização.",
+                "write": True,
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string", "description": "Domínio ou URL pública do cliente (ex.: https://sitedocliente.com.br)"},
+                    },
+                    "required": ["url"],
+                },
+            },
+            {
+                "name": "verificar_posse_dominio",
+                "description": "Valida automaticamente se o cliente publicou o token de posse via DNS TXT, arquivo /.well-known/sentinela-verify.txt ou Meta Tag HTML.",
+                "write": True,
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string", "description": "Domínio ou URL pública do cliente"},
+                        "metodo": {"type": "string", "description": "auto (testa os 3 métodos), dns_txt, well_known ou meta_tag"},
+                    },
+                    "required": ["url"],
+                },
+            },
+            {
+                "name": "listar_dominios_verificados",
+                "description": "Lista os domínios registrados com seus tokens e status de comprovação (DNS TXT / .well-known / Meta Tag).",
+                "write": False,
+                "inputSchema": {"type": "object", "properties": {}},
+            },
+            {
+                "name": "remover_dominio",
+                "description": "Remove um domínio da lista de verificação.",
+                "write": True,
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"hostname": {"type": "string"}},
+                    "required": ["hostname"],
+                },
+            },
+            {
+                "name": "auditar_dominio",
+                "description": "Executa auditoria externa não-intrusiva (sem ataques/payloads) pelo domínio/URL do site autorizado: TLS/SSL, HTTP Security Headers, Cookies, CORS, DNS (SPF/DMARC), HTML/SRI e Motor SAST nos scripts JS públicos, registrando a comprovação de posse no Relatório Final.",
+                "write": True,
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string", "description": "Domínio ou URL pública (ex.: https://sitedocliente.com.br)"},
+                        "autorizado": {"type": "boolean", "description": "Confirmação explícita (opcional se o domínio já tiver posse comprovada via DNS TXT / .well-known / Meta Tag)"},
+                        "exigir_comprovacao": {"type": "boolean", "description": "Se true, bloqueia a auditoria caso a posse técnica ainda não tenha sido validada"},
+                        "modo": {"type": "string", "description": "completo (padrão) ou rapido"},
+                    },
+                    "required": ["url"],
                 },
             },
             {
@@ -940,6 +1005,7 @@ class SentinelaCatalog:
 
         write_tools = {
             "definir_pasta_alvo", "remover_pasta_alvo", "auditar_pasta",
+            "gerar_verificacao_dominio", "verificar_posse_dominio", "remover_dominio", "auditar_dominio",
             "publicar_relatorio_agente", "configurar_ia", "gerar_parecer_ia", "gerar_token",
         }
         if name in write_tools and scope != "escrita":
@@ -948,7 +1014,7 @@ class SentinelaCatalog:
 
         try:
             res = self._dispatch(name, args, actor, token_allowed_path)
-            self.store.add_audit(actor, channel, name, True, str(args.get("caminho") or args.get("relatorio_id") or ""))
+            self.store.add_audit(actor, channel, name, True, str(args.get("caminho") or args.get("url") or args.get("relatorio_id") or ""))
             return res
         except Exception as exc:
             self.store.add_audit(actor, channel, name, False, str(exc))
@@ -1015,32 +1081,83 @@ class SentinelaCatalog:
                 bus=self.bus,
             )
 
+        if name == "gerar_verificacao_dominio":
+            if token_allowed_path:
+                raise PermissionError("Esta chave API está travada exclusivamente a uma pasta local específica.")
+            return gerar_desafio_dominio(str(args.get("url", "")), self.store)
+
+        if name == "verificar_posse_dominio":
+            if token_allowed_path:
+                raise PermissionError("Esta chave API está travada exclusivamente a uma pasta local específica.")
+            return verificar_posse_dominio(
+                raw_url=str(args.get("url", "")),
+                store=self.store,
+                metodo=str(args.get("metodo", "auto")),
+            )
+
+        if name == "listar_dominios_verificados":
+            if token_allowed_path:
+                return {"domains": []}
+            return {"domains": self.store.list_domains()}
+
+        if name == "remover_dominio":
+            if token_allowed_path:
+                raise PermissionError("Esta chave API está travada exclusivamente a uma pasta local específica.")
+            return {"removed": self.store.remove_domain(str(args.get("hostname", "")))}
+
+        if name == "auditar_dominio":
+            if token_allowed_path:
+                raise PermissionError("Esta chave API está travada exclusivamente a uma pasta local específica.")
+            url_alvo = str(args.get("url", "")).strip()
+            autorizado = bool(args.get("autorizado", False))
+            exigir_comp = bool(args.get("exigir_comprovacao", False))
+            modo = str(args.get("modo", "completo"))
+            return executar_auditoria_dominio(
+                raw_url=url_alvo,
+                autorizado=autorizado,
+                mode=modo,
+                actor=actor,
+                custom_rule_files=self._custom_rules_fn(),
+                core_runner=self._core_runner_fn(),
+                store=self.store,
+                bus=self.bus,
+                exigir_comprovacao=exigir_comp,
+            )
+
         if name == "listar_relatorios":
             reps = self.store.list_reports(int(args.get("limite", 25)))
             if token_allowed_path:
                 norm = str(Path(token_allowed_path).resolve())
-                reps = [r for r in reps if str(Path(r["target_path"]).resolve()) == norm]
+                reps = [
+                    r for r in reps
+                    if r.get("scan_kind") != "dominio" and str(Path(r["target_path"]).resolve()) == norm
+                ]
             return {"reports": reps}
 
         if name == "obter_relatorio":
             rep = self.store.get_report(args.get("id"))
             if not rep:
                 raise ValueError("Nenhum relatório encontrado.")
-            if token_allowed_path and str(Path(rep["target_path"]).resolve()) != str(Path(token_allowed_path).resolve()):
-                raise PermissionError("Escopo Negado para este relatório.")
+            if token_allowed_path:
+                if rep.get("scan_kind") == "dominio" or str(Path(rep["target_path"]).resolve()) != str(Path(token_allowed_path).resolve()):
+                    raise PermissionError("Escopo Negado para este relatório.")
             return rep
 
         if name == "publicar_relatorio_agente":
             rep = self.store.get_report(args.get("relatorio_id"))
             if not rep:
-                raise ValueError("Execute 'auditar_pasta' primeiro.")
-            if token_allowed_path and str(Path(rep["target_path"]).resolve()) != str(Path(token_allowed_path).resolve()):
-                raise PermissionError("Escopo Negado para este relatório.")
+                raise ValueError("Execute 'auditar_pasta' ou 'auditar_dominio' primeiro.")
+            if token_allowed_path:
+                if rep.get("scan_kind") == "dominio" or str(Path(rep["target_path"]).resolve()) != str(Path(token_allowed_path).resolve()):
+                    raise PermissionError("Escopo Negado para este relatório.")
             rep["ai_executive_notes"] = str(args["parecer_markdown"]).strip()
             if args.get("nota_revisada"):
                 rep["grade"] = str(args["nota_revisada"]).strip()
             rep["author"] = f"{rep.get('author', 'Sentinela')} + Revisão Agente ({actor})"
-            rep["markdown"] = _montar_markdown_relatorio(rep)
+            if rep.get("scan_kind") == "dominio":
+                rep["markdown"] = _montar_markdown_relatorio_dominio(rep)
+            else:
+                rep["markdown"] = _montar_markdown_relatorio(rep)
             saved = self.store.save_report(rep)
             self.bus.publish({"type": "report_updated", "report": saved})
             return saved

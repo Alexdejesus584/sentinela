@@ -46,6 +46,7 @@ class SentinelaStore:
                         f for f in data.get("folders", [])
                         if f.get("user_explicit") is True
                     ]
+                    data.setdefault("domains", [])
                     data.setdefault("reports", [])
                     data.setdefault("audit", [])
                     data.setdefault("ai_config", {
@@ -81,6 +82,7 @@ class SentinelaStore:
                 }
             ],
             "folders": [],
+            "domains": [],
             "reports": [],
             "audit": [],
             "ai_config": {
@@ -205,6 +207,69 @@ class SentinelaStore:
                 if f.get("id") != path_or_id and f.get("path") != path_or_id
             ]
             changed = len(self._data["folders"]) != before
+            if changed:
+                self._save_unlocked()
+            return changed
+
+    # ─── POSSE DE DOMÍNIO (DNS TXT / .well-known / META TAG) ────────────────
+    def get_or_create_domain_challenge(self, hostname: str, root_domain: str = "") -> dict[str, Any]:
+        host = hostname.strip().lower().rstrip(".")
+        root = (root_domain or host).strip().lower().rstrip(".")
+        with self._lock:
+            domains = self._data.setdefault("domains", [])
+            for d in domains:
+                if d.get("hostname") == host:
+                    if not d.get("root_domain"):
+                        d["root_domain"] = root
+                        self._save_unlocked()
+                    return dict(d)
+            token = "snt_verify_" + secrets.token_hex(16)
+            entry = {
+                "hostname": host,
+                "root_domain": root,
+                "token": token,
+                "verified": False,
+                "verified_method": "",
+                "verified_at": "",
+                "verified_detail": "",
+                "created_at": _utc_now(),
+            }
+            domains.insert(0, entry)
+            self._save_unlocked()
+            return dict(entry)
+
+    def get_domain_record(self, hostname: str) -> dict[str, Any] | None:
+        host = hostname.strip().lower().rstrip(".")
+        with self._lock:
+            for d in self._data.get("domains", []):
+                if d.get("hostname") == host:
+                    return dict(d)
+        return None
+
+    def mark_domain_verified(self, hostname: str, method: str, detail: str = "") -> dict[str, Any]:
+        host = hostname.strip().lower().rstrip(".")
+        with self._lock:
+            domains = self._data.setdefault("domains", [])
+            for d in domains:
+                if d.get("hostname") == host:
+                    d["verified"] = True
+                    d["verified_method"] = method
+                    d["verified_at"] = _utc_now()
+                    d["verified_detail"] = detail[:240]
+                    self._save_unlocked()
+                    return dict(d)
+        raise ValueError(f"Domínio '{host}' não possui token de verificação gerado.")
+
+    def list_domains(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(d) for d in self._data.get("domains", [])]
+
+    def remove_domain(self, hostname: str) -> bool:
+        host = hostname.strip().lower().rstrip(".")
+        with self._lock:
+            before = len(self._data.get("domains", []))
+            self._data["domains"] = [d for d in self._data.get("domains", []) if d.get("hostname") != host]
+            changed = len(self._data["domains"]) != before
             if changed:
                 self._save_unlocked()
             return changed
