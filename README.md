@@ -63,6 +63,7 @@ sentinela dominio token https://sitedocliente.com.br      # Gera token e instru�
 sentinela dominio verificar https://sitedocliente.com.br  # Valida posse automaticamente (3 métodos)
 sentinela dominio https://sitedocliente.com.br            # Audita e carimba a prova no Relatório
 ```
+*(Veja a documentação passo a passo para agentes e clientes em [`src/sentinela/docs/VALIDACAO-DOMINIO-AGENTES.md`](src/sentinela/docs/VALIDACAO-DOMINIO-AGENTES.md) ou na aba **Validação** do Painel HUD.)*
 
 ### 2. Scanner SAST (`sentinela scan` — aceita todas as flags e configurações padrão)
 ```bash

@@ -61,3 +61,5 @@ Ferramentas MCP / CLI correspondentes:
 - `gerar_verificacao_dominio` (`sentinela dominio token <url>`)
 - `verificar_posse_dominio` (`sentinela dominio verificar <url> [--metodo auto|dns_txt|well_known|meta_tag]`)
 - `auditar_dominio` (`sentinela dominio <url> [--autorizado]`) — carimba automaticamente a prova técnica de posse no Relatório Final do cliente.
+
+📖 **Guia completo de validação para agentes e desenvolvedores (cabeçalho `<head>`, `.well-known` e DNS TXT por stack):** veja [`src/sentinela/docs/VALIDACAO-DOMINIO-AGENTES.md`](src/sentinela/docs/VALIDACAO-DOMINIO-AGENTES.md) ou a aba **Validação** no Painel HUD (`http://127.0.0.1:8787/#validacao` / `GET /docs/validacao`).

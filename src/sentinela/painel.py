@@ -253,7 +253,7 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
     </div>
 
     <div class="target-bar" title="Informe a pasta local OU o domínio do site autorizado (o Sentinela nunca vasculha outras pastas nem ataca sites)">
-      <select class="hud-select" id="targetKindSelect" style="height:36px;min-width:0">
+      <select class="hud-select" id="targetKindSelect" style="height:36px;min-width:158px;flex:none;white-space:nowrap">
         <option value="pasta">📁 Pasta Local</option>
         <option value="dominio">🌐 Domínio Online</option>
       </select>
@@ -306,6 +306,10 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
     <a href="#escopo" data-tab="scope">
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#d6ecf7" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
       Escopo
+    </a>
+    <a href="#validacao" data-tab="validation">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#d6ecf7" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="M9 12l2 2 4-4"></path></svg>
+      Validação
     </a>
     <a href="#config" data-tab="config">
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#d6ecf7" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
@@ -508,6 +512,50 @@ button.chip:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 14px rg
       </article>
     </div>
 
+    <!-- ==================== ABA 3B: DOCUMENTAÇÃO DE VALIDAÇÃO (AGENTES & CABEÇALHO DO SITE) ==================== -->
+    <div id="tab-validation" class="view-stack hidden">
+      <article class="panel panel--green">
+        <h2 class="panel-title">📘 Documentação de Validação — Guia para Agentes de IA &amp; Cabeçalho do Site</h2>
+        <p class="about-p">Qualquer agente de IA (Antigravity, Claude, Cursor, Codex) ou desenvolvedor pode usar este guia para <strong>instalar o Sentinela localmente</strong> (não precisa hospedar em servidor) e configurar <strong>uma das 3 opções de comprovação de posse</strong> no site do cliente. Arquivo fonte no repositório: <code>src/sentinela/docs/VALIDACAO-DOMINIO-AGENTES.md</code>.</p>
+        <div class="hud-form">
+          <div class="hud-field" style="flex:1;min-width:260px">
+            <label>Domínio do Site (preenche todos os exemplos abaixo)</label>
+            <input class="hud-input" id="docDomInput" placeholder="https://sitedocliente.com.br">
+          </div>
+          <div class="hud-field" style="flex:1;min-width:260px">
+            <label>Token Sentinela (opcional — ou clique em Gerar)</label>
+            <input class="hud-input" id="docTokInput" placeholder="snt_verify_...">
+          </div>
+          <button class="hud-btn hud-btn--ok" type="button" id="btnDocGenToken">🔑 Gerar / Carregar Token</button>
+          <button class="hud-btn hud-btn--ghost" type="button" id="btnDocDownloadMd">⬇️ Baixar Doc (.md)</button>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <h2 class="panel-title" style="margin:0">1. Prompt Pronto para Enviar a Outro Agente de IA</h2>
+          <button class="hud-btn hud-btn--ok hud-btn--sm" type="button" id="btnCopyAgentPrompt">📋 Copiar Prompt para Outro Agente</button>
+        </div>
+        <p class="about-p" style="margin-top:8px">Envie o bloco abaixo para o agente que está editando o site do cliente. Ele já inclui o cabeçalho HTML (<code>&lt;meta&gt;</code>), o arquivo <code>/.well-known</code> e os comandos finais de validação:</p>
+        <pre class="code-box" id="docAgentPromptBox"></pre>
+      </article>
+
+      <article class="panel">
+        <h2 class="panel-title">2. Como Aplicar as 3 Opções no Site (Snippets por Tecnologia)</h2>
+        <div id="docThreeOptionsGrid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px"></div>
+      </article>
+
+      <article class="panel">
+        <h2 class="panel-title">3. Instalação &amp; Validação Automática para Agentes (CLI + MCP Local)</h2>
+        <p class="about-p">O Sentinela roda <strong>100% local</strong> (sem precisar hospedar) e sem gerar executáveis <code>.exe</code> barrados pelo Windows Defender:</p>
+        <pre class="code-box" id="docCliMcpBox"></pre>
+        <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap">
+          <button class="hud-btn hud-btn--ghost hud-btn--sm" type="button" id="btnCopyCliMcp">📋 Copiar Comandos CLI &amp; MCP</button>
+          <button class="hud-btn hud-btn--ok hud-btn--sm" type="button" id="btnDocGoVerify">✅ Ir para Validação ao Vivo (Escopo)</button>
+        </div>
+      </article>
+    </div>
+
     <!-- ==================== ABA 4: CHAVES API & SERVIDOR MCP ==================== -->
     <div id="tab-config" class="view-stack hidden">
       <article class="panel panel--green">
@@ -663,7 +711,7 @@ async function callApi(tool, body = {}) {
 }
 
 function showTab(tabId) {
-  ['live', 'report', 'scope', 'config', 'modules', 'checklist'].forEach(id => {
+  ['live', 'report', 'scope', 'validation', 'config', 'modules', 'checklist'].forEach(id => {
     document.getElementById('tab-' + id).classList.toggle('hidden', id !== tabId);
   });
   document.querySelectorAll('.side a[data-tab]').forEach(a => {
@@ -672,6 +720,7 @@ function showTab(tabId) {
   });
   if (tabId === 'report') document.getElementById('repNotifBadge').classList.add('hidden');
   if (tabId === 'scope') { refreshAuthorizedScope(); refreshVerifiedDomains(); }
+  if (tabId === 'validation') { renderValidationDocs(); }
   if (tabId === 'config') refreshTokensAndAi();
 }
 document.querySelectorAll('.side a[data-tab]').forEach(a => {
@@ -845,6 +894,12 @@ function renderDomainInstructions(data) {
   box.classList.remove('hidden');
   const rec = data.record || {};
   const inst = data.instructions || {};
+  if (rec.hostname) {
+    const dIn = document.getElementById('docDomInput');
+    const tIn = document.getElementById('docTokInput');
+    if (dIn) dIn.value = 'https://' + rec.hostname;
+    if (tIn && rec.token) tIn.value = rec.token;
+  }
   document.getElementById('domChallengeHeader').textContent =
     `Domínio: ${rec.hostname || data.hostname} • Token: ${rec.token || ''}`;
   const badge = document.getElementById('domChallengeBadge');
@@ -980,6 +1035,154 @@ async function runDomainVerifyCheck() {
   finally { btn.disabled = false; btn.textContent = '✅ Validar Posse Agora'; }
 }
 document.getElementById('btnCheckDomVerify').addEventListener('click', runDomainVerifyCheck);
+
+function renderValidationDocs() {
+  const rawDom = (document.getElementById('docDomInput').value || '').trim() || 'https://sitedocliente.com.br';
+  const cleanHost = rawDom.replace(/^https?:\/\//i, '').replace(/\/.*$/, '') || 'sitedocliente.com.br';
+  const fullUrl = /^https?:\/\//i.test(rawDom) ? rawDom : ('https://' + cleanHost);
+  const tok = (document.getElementById('docTokInput').value || '').trim() || 'snt_verify_SEU_TOKEN_AQUI';
+
+  const promptText =
+`Configure a validação de posse do Motor Sentinela no site abaixo usando UMA das 3 opções (preferencialmente a Meta Tag no <head> ou o arquivo /.well-known/sentinela-verify.txt):
+
+- Domínio alvo: ${fullUrl}
+- Token Sentinela: ${tok}
+
+Opção 1 — Meta Tag no Cabeçalho (<head> da página inicial HTML entregue pelo servidor):
+<meta name="sentinela-verification" content="${tok}">
+
+Opção 2 — Arquivo Estático Público em ${fullUrl.replace(/\/$/, '')}/.well-known/sentinela-verify.txt:
+sentinela-verification=${tok}
+
+Opção 3 — Registro DNS TXT (no domínio ${cleanHost} ou _sentinela.${cleanHost}):
+sentinela-verification=${tok}
+
+Após publicar em produção, confirme HTTP 200 e valide rodando localmente:
+sentinela dominio verificar ${fullUrl}`;
+
+  document.getElementById('docAgentPromptBox').textContent = promptText;
+
+  const grid = document.getElementById('docThreeOptionsGrid');
+  grid.replaceChildren();
+  const blocks = [
+    {
+      title: 'Opção 1 — Meta Tag no <head> (HTML / PHP / Next.js / React / WP)',
+      sub: 'Cole no <head> do HTML inicial (SSR ou index.html)',
+      code:
+`<!-- HTML / PHP / React (index.html) -->
+<meta name="sentinela-verification" content="${tok}">
+
+// Next.js App Router (app/layout.tsx)
+export const metadata = {
+  other: { "sentinela-verification": "${tok}" }
+};
+
+// WordPress (functions.php)
+add_action('wp_head', function () {
+  echo '<meta name="sentinela-verification" content="${tok}">';
+}, 1);`
+    },
+    {
+      title: 'Opção 2 — Arquivo /.well-known/sentinela-verify.txt',
+      sub: `Publicar em ${fullUrl.replace(/\/$/, '')}/.well-known/sentinela-verify.txt`,
+      code:
+`# Conteúdo exato do arquivo (UTF-8):
+sentinela-verification=${tok}
+
+# Onde salvar no projeto:
+# Hostinger / PHP / Apache: public_html/.well-known/sentinela-verify.txt
+# Next.js / React / Vite / Laravel: public/.well-known/sentinela-verify.txt
+
+# Apache (.htaccess) se dotfiles forem bloqueados:
+<Files "sentinela-verify.txt">
+  Require all granted
+</Files>`
+    },
+    {
+      title: 'Opção 3 — Registro DNS TXT (Padrão Ouro)',
+      sub: 'Sem alterar o código do site (Cloudflare, Hostinger, Registro.br)',
+      code:
+`Tipo:  TXT
+Host:  @ (${cleanHost})  ou  _sentinela
+Valor: sentinela-verification=${tok}
+TTL:   Automático (300s)
+
+# O Sentinela consulta automaticamente via DNS-over-HTTPS:
+# 1) ${cleanHost}
+# 2) _sentinela.${cleanHost}`
+    }
+  ];
+  blocks.forEach(b => {
+    const card = el('div', 'kpi-card');
+    card.style.display = 'flex';
+    card.style.flexDirection = 'column';
+    card.style.gap = '8px';
+    const h = el('strong', '', b.title);
+    h.style.fontSize = '17px';
+    const sm = el('small', '', b.sub);
+    const pre = el('pre', 'code-box', b.code);
+    pre.style.margin = '0';
+    pre.style.flex = '1';
+    pre.style.fontSize = '12.5px';
+    const btn = el('button', 'hud-btn hud-btn--ghost hud-btn--sm', '📋 Copiar Snippet');
+    btn.type = 'button';
+    btn.addEventListener('click', () => {
+      navigator.clipboard.writeText(b.code);
+      showToast('Snippet copiado!');
+    });
+    card.append(h, sm, pre, btn);
+    grid.appendChild(card);
+  });
+
+  document.getElementById('docCliMcpBox').textContent =
+`# 1. Instalar o Motor Sentinela (via uv/pipx — sem .exe bloqueado pelo Windows):
+uv tool install --force git+https://github.com/Alexdejesus584/sentinela.git
+
+# 2. Gerar token e instruções para o domínio:
+sentinela dominio token ${fullUrl}
+
+# 3. Validar automaticamente pelos 3 métodos (DNS TXT, /.well-known e Meta Tag):
+sentinela dominio verificar ${fullUrl}
+
+# 4. Rodar auditoria não-intrusiva com selo técnico no Relatório Final:
+sentinela dominio ${fullUrl} -o relatorio-${cleanHost}.md
+
+# 5. Via Servidor MCP (${window.location.origin}/mcp):
+#    gerar_verificacao_dominio -> verificar_posse_dominio -> auditar_dominio -> publicar_relatorio_agente`;
+}
+
+document.getElementById('docDomInput').addEventListener('input', renderValidationDocs);
+document.getElementById('docTokInput').addEventListener('input', renderValidationDocs);
+document.getElementById('btnDocGenToken').addEventListener('click', async () => {
+  const url = document.getElementById('docDomInput').value.trim();
+  if (!url) { showToast('Informe o domínio do site primeiro.', 'err'); return; }
+  try {
+    const res = await callApi('gerar_verificacao_dominio', { url });
+    document.getElementById('docDomInput').value = res.https_url;
+    document.getElementById('docTokInput').value = res.record.token;
+    document.getElementById('domVerifyInput').value = res.https_url;
+    renderDomainInstructions(res);
+    renderValidationDocs();
+    await refreshVerifiedDomains();
+    showToast('Token gerado e preenchido em todos os guias!');
+  } catch (err) { showToast(err.message, 'err'); }
+});
+document.getElementById('btnCopyAgentPrompt').addEventListener('click', () => {
+  navigator.clipboard.writeText(document.getElementById('docAgentPromptBox').textContent || '');
+  showToast('Prompt copiado para enviar a outro agente!');
+});
+document.getElementById('btnCopyCliMcp').addEventListener('click', () => {
+  navigator.clipboard.writeText(document.getElementById('docCliMcpBox').textContent || '');
+  showToast('Comandos CLI & MCP copiados!');
+});
+document.getElementById('btnDocDownloadMd').addEventListener('click', () => {
+  window.location.href = '/docs/validacao?download=1';
+});
+document.getElementById('btnDocGoVerify').addEventListener('click', () => {
+  const dom = document.getElementById('docDomInput').value.trim();
+  if (dom) document.getElementById('domVerifyInput').value = dom;
+  showTab('scope');
+});
 
 function renderReportView(rep) {
   if (!rep) return;
@@ -1399,6 +1602,8 @@ async function bootApp() {
     }
     await refreshReportsHistory();
     await refreshTokensAndAi();
+    renderValidationDocs();
+    if (window.location.hash === '#validacao') showTab('validation');
     document.getElementById('connBtn').classList.remove('is-off');
     document.getElementById('connLabel').textContent = 'API Ativa';
     connectGlobalEventStream();
@@ -1442,6 +1647,7 @@ def iniciar_painel(
 
     hero_path = Path(__file__).resolve().parent / "assets" / "hero.webp"
     hero_bytes = hero_path.read_bytes() if hero_path.is_file() else b""
+    val_doc_path = Path(__file__).resolve().parent / "docs" / "VALIDACAO-DOMINIO-AGENTES.md"
 
     rules_info: list[dict[str, str]] = []
     for f in custom_rule_files:
@@ -1514,6 +1720,19 @@ def iniciar_painel(
                 self.send_header("Content-Length", str(len(hero_bytes)))
                 self.end_headers()
                 self.wfile.write(hero_bytes)
+                return
+
+            if parsed.path == "/docs/validacao" and val_doc_path.is_file():
+                doc_bytes = val_doc_path.read_bytes()
+                qs = urllib.parse.parse_qs(parsed.query)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                if qs.get("download", [""])[0] == "1":
+                    self.send_header("Content-Disposition", 'attachment; filename="VALIDACAO-DOMINIO-AGENTES.md"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(doc_bytes)))
+                self.end_headers()
+                self.wfile.write(doc_bytes)
                 return
 
             if parsed.path == "/api/bootstrap":
